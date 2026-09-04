@@ -131,6 +131,7 @@ let origin_original_path { dir; binding; _ } =
 ;;
 
 let binary t ?hint ?(where = Original_path) ~dir ~loc name =
+  let context = Context.name t.context in
   analyze_binary t ~dir name
   >>= function
   | `Resolved path | `In_lock_dir path | `In_path path -> Memo.return @@ Ok path
@@ -142,7 +143,6 @@ let binary t ?hint ?(where = Original_path) ~dir ~loc name =
           (sprintf "add a dependency on the package installing %S to this package" name)
       | _ -> hint
     in
-    let context = Context.name t.context in
     Memo.return
     @@ Error
          (Action.Prog.Not_found.create
@@ -154,7 +154,7 @@ let binary t ?hint ?(where = Original_path) ~dir ~loc name =
   | `Origin ({ dst; dir = _; binding = _; enabled_if = _; package = _ } as origin) ->
     (match where with
      | Install_dir ->
-       let install_dir = Install.Context.bin_dir ~context:(Context.name t.context) in
+       let install_dir = Install.Context.bin_dir ~context in
        Memo.return @@ Ok (Path.build @@ Path.Build.append_local install_dir dst)
      | Original_path -> origin_original_path origin >>| Result.ok)
 ;;
