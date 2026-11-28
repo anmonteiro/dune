@@ -15,14 +15,8 @@ end = struct
   let printfn t fmt = Printf.ksprintf (fun s -> Queue.push t.messages s) fmt
 
   let flush t =
-    let rec loop () =
-      match Queue.pop t.messages with
-      | None -> ()
-      | Some s ->
-        print_endline s;
-        loop ()
-    in
-    loop ()
+    Queue.to_list t.messages |> String.Set.of_list |> String.Set.iter ~f:print_endline;
+    Queue.clear t.messages
   ;;
 end
 
@@ -80,11 +74,19 @@ let test f =
     done)
 ;;
 
-let print_event ~logger ~cwd e =
+let print_event ~actions ~logger ~cwd e =
+  (* Check membership before deduplicating: coalesced actions may be Unknown,
+     but an incompatible action must still fail the expectation. *)
+  let action = Event.action e in
+  let action_in =
+    if List.mem actions action ~equal:( = )
+    then Dyn.list Event.Action.to_dyn actions
+    else Dyn.variant "Unexpected" [ Event.Action.to_dyn action ]
+  in
   let dyn =
     let open Dyn in
     record
-      [ "action", Event.Action.to_dyn (Event.action e)
+      [ "action_in", action_in
       ; "kind", Event.Kind.to_dyn (Event.kind e)
       ; ( "path"
         , string
@@ -138,7 +140,7 @@ type test_config =
   }
 
 let default_test_config cwd =
-  { on_event = print_event ~cwd; dir = cwd; exclusion_paths = [] }
+  { on_event = print_event ~actions:[ Create ] ~cwd; dir = cwd; exclusion_paths = [] }
 ;;
 
 let test_with_multiple_fsevents ~setup ~test:f =
@@ -229,28 +231,35 @@ let test_with_operations ?on_event ?exclusion_paths f =
     ])
 ;;
 
+let create_file path =
+  (* Keep creation separate from writing, which can coalesce into Unknown. *)
+  Unix.close (Unix.openfile path [ O_WRONLY; O_CREAT; O_EXCL ] 0o600)
+;;
+
 let%expect_test "file create event" =
-  test_with_operations (fun () -> Io.String_path.write_file_exn "./file" "foobar");
+  test_with_operations (fun () -> create_file "./file");
   [%expect
     {|
-    > { action = Create; kind = File; path = "$TESTCASE_ROOT/file" } |}]
+    > { action_in = [ Create ]; kind = File; path = "$TESTCASE_ROOT/file" } |}]
 ;;
 
 let%expect_test "dir create event" =
   test_with_operations (fun () -> ignore (Fpath.mkdir "./blahblah"));
   [%expect
     {|
-    > { action = Create; kind = Dir; path = "$TESTCASE_ROOT/blahblah" } |}]
+    > { action_in = [ Create ]; kind = Dir; path = "$TESTCASE_ROOT/blahblah" } |}]
 ;;
 
 let%expect_test "move file" =
-  test_with_operations (fun () ->
-    Io.String_path.write_file_exn "old" "foobar";
-    Unix.rename "old" "new");
+  test_with_multiple_fsevents
+    ~setup:(fun ~cwd config ->
+      create_file "old";
+      [ { config with on_event = print_event ~actions:[ Rename; Unknown ] ~cwd } ])
+    ~test:(fun () -> Unix.rename "old" "new");
   [%expect
     {|
-    > { action = Create; kind = File; path = "$TESTCASE_ROOT/old" }
-    > { action = Rename; kind = File; path = "$TESTCASE_ROOT/new" } |}]
+    > { action_in = [ Rename; Unknown ]; kind = File; path = "$TESTCASE_ROOT/new" }
+    > { action_in = [ Rename; Unknown ]; kind = File; path = "$TESTCASE_ROOT/old" } |}]
 ;;
 
 let%expect_test "raise inside callback" =
@@ -294,19 +303,19 @@ let%expect_test "set exclusion paths" =
       ~exclusion_paths:(fun cwd -> [ paths cwd ignored ])
       (fun () ->
          let (_ : Fpath.mkdir_p_result) = Fpath.mkdir_p ignored in
-         Io.String_path.write_file_exn (Filename.concat ignored "old") "foobar")
+         create_file (Filename.concat ignored "old"))
   in
   (* absolute paths work *)
   run Filename.concat;
   [%expect
     {|
-    > { action = Create; kind = Dir; path = "$TESTCASE_ROOT/ignored" } |}];
+    > { action_in = [ Create ]; kind = Dir; path = "$TESTCASE_ROOT/ignored" } |}];
   (* but relative paths do not *)
   run (fun _ name -> name);
   [%expect
     {|
-    > { action = Create; kind = Dir; path = "$TESTCASE_ROOT/ignored" }
-    > { action = Create; kind = File; path = "$TESTCASE_ROOT/ignored/old" } |}]
+    > { action_in = [ Create ]; kind = Dir; path = "$TESTCASE_ROOT/ignored" }
+    > { action_in = [ Create ]; kind = File; path = "$TESTCASE_ROOT/ignored/old" } |}]
 ;;
 
 let%expect_test "multiple fsevents" =
@@ -319,13 +328,13 @@ let%expect_test "multiple fsevents" =
       in
       [ create "foo"; create "bar" ])
     ~test:(fun () ->
-      Io.String_path.write_file_exn "foo/file" "";
-      Io.String_path.write_file_exn "bar/file" "";
-      Io.String_path.write_file_exn "xxx" "" (* this one is ignored *));
+      create_file "foo/file";
+      create_file "bar/file";
+      create_file "xxx" (* this one is ignored *));
   [%expect
     {|
-    > { action = Create; kind = File; path = "$TESTCASE_ROOT/foo/file" }
-    > { action = Create; kind = File; path = "$TESTCASE_ROOT/bar/file" } |}]
+    > { action_in = [ Create ]; kind = File; path = "$TESTCASE_ROOT/foo/file" }
+    > { action_in = [ Create ]; kind = File; path = "$TESTCASE_ROOT/bar/file" } |}]
 ;;
 
 let%expect_test "multiple paths in one fsevents" =
@@ -358,7 +367,7 @@ let%expect_test "multiple paths in one fsevents" =
       Fsevents.create
         ~paths:[ foo; bar ]
         ~latency:(Time.Span.of_secs 0.0)
-        ~f:(make_callback sync ~f:(print_event ~cwd))
+        ~f:(make_callback sync ~f:(print_event ~actions:[ Create ] ~cwd))
     in
     t := Some fsevents;
     let dispatch_queue = Fsevents.Dispatch_queue.create () in
@@ -374,9 +383,9 @@ let%expect_test "multiple paths in one fsevents" =
                await ~emit ~continue)
            in
            await ~emit:(fun () -> sync#emit_start) ~continue:(fun () -> not sync#started);
-           Io.String_path.write_file_exn "foo/file" "";
-           Io.String_path.write_file_exn "bar/file" "";
-           Io.String_path.write_file_exn "xxx" "";
+           create_file "foo/file";
+           create_file "bar/file";
+           create_file "xxx";
            await ~emit:(fun () -> sync#emit_stop) ~continue:(fun () -> not sync#stopped))
         ()
     in
@@ -388,6 +397,6 @@ let%expect_test "multiple paths in one fsevents" =
     Logger.flush logger);
   [%expect
     {|
-    > { action = Create; kind = File; path = "$TESTCASE_ROOT/foo/file" }
-    > { action = Create; kind = File; path = "$TESTCASE_ROOT/bar/file" } |}]
+    > { action_in = [ Create ]; kind = File; path = "$TESTCASE_ROOT/bar/file" }
+    > { action_in = [ Create ]; kind = File; path = "$TESTCASE_ROOT/foo/file" } |}]
 ;;
