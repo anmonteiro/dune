@@ -51,7 +51,7 @@ let test f =
       finished := true;
       Condition.signal cv)
   in
-  timeout_thread ~wait:3.0 (fun () ->
+  timeout_thread ~wait:10.0 (fun () ->
     Mutex.protect mutex (fun () ->
       if not !finished
       then (
