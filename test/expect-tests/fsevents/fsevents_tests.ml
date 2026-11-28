@@ -101,10 +101,11 @@ let make_callback sync ~f =
   (* hack to skip the first event if it's creating the temp dir *)
   let state = ref `Looking_start in
   fun events ->
+    let events =
+      List.sort events ~compare:(fun a b -> Poly.compare (Event.id a) (Event.id b))
+    in
     let is_marker event filename =
-      Event.kind event = File
-      && Filename.basename (Event.path event) = filename
-      && Event.action event = Create
+      Event.kind event = File && Filename.basename (Event.path event) = filename
     in
     let events =
       List.fold_left events ~init:[] ~f:(fun acc event ->
@@ -121,6 +122,8 @@ let make_callback sync ~f =
           then (
             state := `Finish;
             acc)
+          else if is_marker event start_filename
+          then acc
           else event :: acc)
     in
     List.rev events |> List.iter ~f:(f ~logger:sync#logger);
