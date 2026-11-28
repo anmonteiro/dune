@@ -183,6 +183,8 @@ let test_with_multiple_fsevents ~setup ~test:f =
     in
     let dispatch_queue = Fsevents.Dispatch_queue.create () in
     List.iter fsevents ~f:(fun f -> Fsevents.start f dispatch_queue);
+    (* Deliver setup events before the start marker enables recording. *)
+    List.iter fsevents ~f:Fsevents.flush_sync;
     let (t : Thread.t) =
       Thread.create
         (fun () ->
@@ -198,6 +200,7 @@ let test_with_multiple_fsevents ~setup ~test:f =
              ~continue:(fun sync -> not sync#started)
              syncs;
            f ();
+           List.iter fsevents ~f:Fsevents.flush_sync;
            await
              ~emit:(fun sync -> sync#emit_stop)
              ~continue:(fun sync -> not sync#stopped)
