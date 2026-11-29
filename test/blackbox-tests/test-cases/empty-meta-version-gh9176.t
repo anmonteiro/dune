@@ -38,3 +38,11 @@ In dune 3.11 and earlier, we would return "empty string" here.
 
   $ dune exec ./e.exe
   no version
+
+Changing the library metadata updates the generated build information.
+
+  $ cat > $OPAM_SWITCH_PREFIX/lib/mylib/META <<EOF
+  > version="1.0"
+  > EOF
+  $ dune exec ./e.exe
+  other string
