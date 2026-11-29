@@ -185,7 +185,11 @@ module Conf = struct
       then
         Memo.run t.sign_hook
         |> Fiber.bind ~f:(function
-          | Some hook -> hook file
+          | Some hook ->
+            let* requires_signature =
+              Scheduler.async_exn (fun () -> Mach_o.requires_signature file)
+            in
+            if requires_signature then hook file else Fiber.return ()
           | None -> Fiber.return ())
       else Fiber.return ()
   ;;

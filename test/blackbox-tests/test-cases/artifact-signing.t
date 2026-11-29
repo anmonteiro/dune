@@ -58,16 +58,13 @@ Both contain a substitution, and are both promoted and installed.
   $ _install/bin/script
   script
 
-CR: Dune also attempts to sign the script and relocatable object after
-substitution, although neither is a linked image.
+Only linked images are signed, including bytecode with an embedded runtime.
 
   $ sed -n '/\.dune-temp$/p' codesign.log | sort -u
   .#custom.dune-temp
   .#main.bc.exe.dune-temp
   .#main.exe.dune-temp
   .#native.dune-temp
-  .#object.o.dune-temp
-  .#script.dune-temp
 
 Signing failures for linked images must still fail installation.
 
