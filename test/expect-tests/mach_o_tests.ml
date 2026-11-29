@@ -10,14 +10,14 @@ type byte_order =
 
 let set_int32 order bytes pos value =
   match order with
-  | Big -> Stdlib.Bytes.set_int32_be bytes pos value
-  | Little -> Stdlib.Bytes.set_int32_le bytes pos value
+  | Big -> Bytes.set_int32_be bytes pos value
+  | Little -> Bytes.set_int32_le bytes pos value
 ;;
 
 let set_int64 order bytes pos value =
   match order with
-  | Big -> Stdlib.Bytes.set_int64_be bytes pos value
-  | Little -> Stdlib.Bytes.set_int64_le bytes pos value
+  | Big -> Bytes.set_int64_be bytes pos value
+  | Little -> Bytes.set_int64_le bytes pos value
 ;;
 
 let thin order ~wide file_type =
