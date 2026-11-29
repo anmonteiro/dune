@@ -102,9 +102,6 @@ let make_callback sync ~f =
   (* hack to skip the first event if it's creating the temp dir *)
   let state = ref `Looking_start in
   fun events ->
-    let events =
-      List.sort events ~compare:(fun a b -> Poly.compare (Event.id a) (Event.id b))
-    in
     let is_marker event filename =
       Event.kind event = File && Filename.basename (Event.path event) = filename
     in
