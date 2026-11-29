@@ -459,30 +459,18 @@ let build_cm cctx ~force_write_cmi ~precompiled_cmi ~cm_kind (m : Module.t) =
          else Context.build_dir (Super_context.context sctx)
        in
        let build =
-         match cm_kind with
-         | Ocaml _ ->
-           let open Action_builder.O in
-           (* Construct the compiler action only when the rule is evaluated. *)
-           let* () = Action_builder.return () in
-           cm_action
-             cctx
-             ~force_write_cmi
-             ~precompiled_cmi
-             ~cm_kind
-             ~compiler
-             ~rule_dir
-             files
-             m
-         | Melange _ ->
-           cm_action
-             cctx
-             ~force_write_cmi
-             ~precompiled_cmi
-             ~cm_kind
-             ~compiler
-             ~rule_dir
-             files
-             m
+         let open Action_builder.O in
+         (* Construct the compiler action only when the rule is evaluated. *)
+         let* () = Action_builder.return () in
+         cm_action
+           cctx
+           ~force_write_cmi
+           ~precompiled_cmi
+           ~cm_kind
+           ~compiler
+           ~rule_dir
+           files
+           m
        in
        let targets = cm_targets ~obj_dir ~cm_kind ~write_cmi m files in
        let action_with_targets =
