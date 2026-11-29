@@ -4,6 +4,12 @@ type byte_order =
   | Big
   | Little
 
+(* Magic values and layouts come from Apple's cctools:
+   https://github.com/apple-oss-distributions/cctools/tree/cctools-1035.1.102
+   include/mach-o/loader.h defines mach_header (28 bytes) and
+   mach_header_64 (32 bytes); include/mach-o/fat.h defines fat_header
+   (8 bytes), fat_arch (20 bytes), and fat_arch_64 (32 bytes).
+   Magic values below are read as big-endian integers. *)
 module Magic = struct
   type t =
     | Thin of byte_order * int
@@ -62,8 +68,11 @@ let requires_signature path =
     in
     let thin offset byte_order header_size =
       let header = read offset header_size in
-      (* sigtool's MachO::requiresSignature: MH_EXECUTE, MH_PRELOAD, MH_DYLIB,
-         MH_DYLINKER, MH_BUNDLE and MH_KEXT_BUNDLE. *)
+      (* In both mach_header layouts, filetype is the fourth 32-bit field.
+         The predicate follows sigtool's MachO::requiresSignature:
+         https://github.com/nix-community/sigtool/blob/v0.2.3/macho.cpp#L237
+         MH_EXECUTE, MH_PRELOAD, MH_DYLIB, MH_DYLINKER, MH_BUNDLE and
+         MH_KEXT_BUNDLE. *)
       match int32 byte_order header 12 with
       | 0x2l | 0x5l | 0x6l | 0x7l | 0x8l | 0xbl -> true
       | _ -> false
@@ -75,6 +84,11 @@ let requires_signature path =
       | None -> false
       | Some (Thin (byte_order, header_size)) -> thin 0L byte_order header_size
       | Some (Fat (byte_order, arch_size)) ->
+        (* fat_header.nfat_arch is at byte 4; entries follow the 8-byte header.
+           Both fat_arch layouts have their offset field at byte 8.
+           As in sigtool's Commands::checkRequiresSignature, any slice can
+           require signing:
+           https://github.com/nix-community/sigtool/blob/v0.2.3/commands.cpp *)
         let count = uint32 byte_order (read 0L 8) 4 in
         let arch_size64 = Int64.of_int arch_size in
         let table_size = Int64.mul count arch_size64 in
@@ -96,8 +110,9 @@ let requires_signature path =
               | Some (Thin (byte_order, header_size)) ->
                 thin offset byte_order header_size
               | _ ->
-                (* Universal static libraries contain archives, not Mach-O
-                   headers, in their architecture slices. *)
+                (* cctools' misc/lipo.c also accepts archive slices in universal
+                   static libraries, identified by <ar.h>'s ARMAG (8 bytes,
+                   including the newline). *)
                 if String.equal magic "!<ar" && String.equal (read offset 8) "!<arch>\n"
                 then false
                 else invalid "invalid Mach-O slice"
