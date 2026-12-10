@@ -389,7 +389,7 @@ module Pkg = struct
   ;;
 
   let deps_closure t = top_closure t.depends
-  let dep t = Dep.file t.paths.target_dir
+  let dep t = Dep.unstaged_file t.paths.target_dir
 
   let package_deps t =
     deps_closure t

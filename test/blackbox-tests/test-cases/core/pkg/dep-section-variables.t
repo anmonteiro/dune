@@ -1,5 +1,6 @@
 Test that dependency section variables expand to correct absolute paths and
-that installed artifacts are accessible through those paths.
+that installed artifacts are accessible through those paths even though
+dependency packages are not linked into the sandbox.
 
 Per the opam spec, lib, libexec, share, etc, doc append the package name
 (e.g. lib -> <prefix>/lib/<pkg>), while bin, sbin, man, toplevel, stublibs
@@ -37,7 +38,8 @@ Create a dependency package "dep" that installs files into every section.
   >   )))
   > EOF
 
-Section variables expanded via (system) produce absolute paths:
+Section variables expanded via (system) produce absolute paths pointing to
+the dependency package installation outside the sandbox:
 
   $ make_lockpkg system-consumer <<'EOF'
   > (version 0.0.1)
@@ -94,7 +96,8 @@ Section variables expanded via (system) produce absolute paths:
 
 Section variables used as standalone pform args in (run) actions, as produced
 by opam translation of [ "echo" dep:lib ] to (run echo %{pkg:dep:lib}).
-These currently expand to absolute paths instead of relative ones:
+These expand to absolute paths pointing to the dependency package outside the
+sandbox:
 
   $ make_lockpkg run-consumer <<'EOF'
   > (version 0.0.1)
@@ -124,16 +127,16 @@ These currently expand to absolute paths instead of relative ones:
   > EOF
 
   $ build_pkg run-consumer 2>&1 | censor | dune_cmd subst '/[^ ]*/cat:' 'cat:'
-  $PWD/_build/.sandbox/$DIGEST/_private/default/.pkg/dep/target/lib/dep
-  $PWD/_build/.sandbox/$DIGEST/_private/default/.pkg/dep/target/lib/dep
-  $PWD/_build/.sandbox/$DIGEST/_private/default/.pkg/dep/target/bin
-  $PWD/_build/.sandbox/$DIGEST/_private/default/.pkg/dep/target/sbin
-  $PWD/_build/.sandbox/$DIGEST/_private/default/.pkg/dep/target/share/dep
-  $PWD/_build/.sandbox/$DIGEST/_private/default/.pkg/dep/target/etc/dep
-  $PWD/_build/.sandbox/$DIGEST/_private/default/.pkg/dep/target/doc/dep
-  $PWD/_build/.sandbox/$DIGEST/_private/default/.pkg/dep/target/man
-  $PWD/_build/.sandbox/$DIGEST/_private/default/.pkg/dep/target/lib/toplevel
-  $PWD/_build/.sandbox/$DIGEST/_private/default/.pkg/dep/target/lib/stublibs
+  $PWD/_build/_private/default/.pkg/dep/target/lib/dep
+  $PWD/_build/_private/default/.pkg/dep/target/lib/dep
+  $PWD/_build/_private/default/.pkg/dep/target/bin
+  $PWD/_build/_private/default/.pkg/dep/target/sbin
+  $PWD/_build/_private/default/.pkg/dep/target/share/dep
+  $PWD/_build/_private/default/.pkg/dep/target/etc/dep
+  $PWD/_build/_private/default/.pkg/dep/target/doc/dep
+  $PWD/_build/_private/default/.pkg/dep/target/man
+  $PWD/_build/_private/default/.pkg/dep/target/lib/toplevel
+  $PWD/_build/_private/default/.pkg/dep/target/lib/stublibs
   lib-data
   libexec-data
   bin-data
