@@ -266,7 +266,7 @@ let digest_env_subset d deps env =
 
 (* The current version of the rule digest scheme. We should increment it when
    making any changes to the scheme, to avoid collisions. *)
-let rule_digest_version = 39
+let rule_digest_version = 40
 
 let compute_rule_digest ~targets ~facts ~action ~sandbox_mode ~execution_parameters =
   let { Action.Full.action; props } = action in
@@ -472,7 +472,7 @@ and build_dep : Dep.t -> Dep.Fact.t Memo.t = function
     let+ digests = build_alias a in
     (* Fact: alias [a] expands to the set of file-digest pairs [digests] *)
     Dep.Fact.alias a digests
-  | File f ->
+  | File f | Unstaged_file f ->
     (* Not necessarily a file, can also be a directory. *)
     let+ digest = build_file_digest f in
     (* Fact: file [f] has digest [digest] *)
@@ -605,15 +605,18 @@ and execute_action_for_rule
       Fiber.finalize_now execute ~finally:(fun () ->
         Process.Sandbox.destroy process_sandbox)
   in
-  let deps, sandbox_dirs =
+  let { Dep.Facts.For_sandboxing.staged = deps
+      ; unstaged = unstaged_deps
+      ; dirs = sandbox_dirs
+      }
+    =
     match sandbox_mode with
-    | None -> Path.Set.empty, Path.Build.Set.empty
+    | None -> Dep.Facts.For_sandboxing.empty
     | Some _ ->
       let expand_aliases =
         Execution_parameters.expand_aliases_in_sandbox execution_parameters
       in
-      ( Dep.Facts.paths facts ~expand_aliases
-      , Dep.Facts.necessary_dirs_for_sandboxing facts ~expand_aliases )
+      Dep.Facts.for_sandboxing facts ~expand_aliases
   in
   Sandbox.with_
     ~mode:sandbox_mode
@@ -622,6 +625,7 @@ and execute_action_for_rule
     ~rule_loc:loc
     ~dirs:sandbox_dirs
     ~deps
+    ~unstaged_deps
     ~rule_dir:targets.root
     ~rule_digest
     ~targets

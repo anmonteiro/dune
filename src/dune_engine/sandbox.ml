@@ -57,6 +57,7 @@ type real =
   ; corrections : Corrections.t
   ; mode : Sandbox_mode.some
   ; mutable deps : Path.Set.t
+  ; unstaged_deps : Path.Set.t
   ; mutex : Fiber.Mutex.t
   ; loc : Loc.t
   }
@@ -178,6 +179,19 @@ let rec is_covered paths path =
   | Some parent -> is_covered paths parent
 ;;
 
+let map_dep_path t p =
+  match t with
+  | No_sandbox _ -> p
+  | Sandboxed t ->
+    let path = Path.build p in
+    if
+      (not (Path.Set.is_empty t.unstaged_deps))
+      && is_covered t.unstaged_deps path
+      && not (is_covered t.deps path)
+    then p
+    else map_real_path t p
+;;
+
 let link_deps t ~deps =
   let link = Staged.unstage (link_function ~mode:t.mode) in
   Path.Set.iter deps ~f:(fun path ->
@@ -220,8 +234,9 @@ let add_deps t facts ~expand_aliases =
   match t with
   | No_sandbox _ -> Fiber.return ()
   | Sandboxed t ->
-    let dirs = Dep.Facts.necessary_dirs_for_sandboxing facts ~expand_aliases in
-    let deps = Dep.Facts.paths facts ~expand_aliases in
+    let { Dep.Facts.For_sandboxing.staged = deps; dirs; unstaged = _ } =
+      Dep.Facts.for_sandboxing facts ~expand_aliases
+    in
     Fiber.Mutex.with_lock t.mutex ~f:(fun () ->
       let open Fiber.O in
       let+ (_ : Time.t * Time.t * Time.Span.t option) =
@@ -336,6 +351,7 @@ let create_real
       ~rule_loc
       ~dirs
       ~deps
+      ~unstaged_deps
       ~rule_dir
       ~rule_digest
   =
@@ -348,6 +364,7 @@ let create_real
     { dir = sandbox_dir
     ; snapshot = None
     ; deps
+    ; unstaged_deps
     ; mutex = Fiber.Mutex.create ()
     ; mode
     ; loc = rule_loc
@@ -558,6 +575,7 @@ let with_
       ~rule_loc
       ~dirs
       ~deps
+      ~unstaged_deps
       ~rule_dir
       ~rule_digest
       ~targets
@@ -580,7 +598,15 @@ let with_
     with_live_sandbox_slot ~cancellation ~f:(fun () ->
       let open Fiber.O in
       let* sandbox =
-        create_real ~mode corrections ~rule_loc ~dirs ~deps ~rule_dir ~rule_digest
+        create_real
+          ~mode
+          corrections
+          ~rule_loc
+          ~dirs
+          ~deps
+          ~unstaged_deps
+          ~rule_dir
+          ~rule_digest
       in
       let sandbox = Sandboxed sandbox in
       (* CR-someday rgrinberg: Dynamic actions may discover dependencies
