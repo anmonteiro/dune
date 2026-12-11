@@ -91,9 +91,12 @@ end = struct
   end
 
   module Commands = struct
+    type request =
+      | File
+      | File_configurations
+
     type t =
-      | File of string
-      | File_configurations of string
+      | Request of request * string
       | Halt
       | Unknown of string
 
@@ -104,8 +107,9 @@ end = struct
         let open Sexp in
         (match sexp with
          | Atom "Halt" -> Halt
-         | List [ Atom "File"; Atom path ] -> File path
-         | List [ Atom "File-Configurations"; Atom path ] -> File_configurations path
+         | List [ Atom "File"; Atom path ] -> Request (File, path)
+         | List [ Atom "File-Configurations"; Atom path ] ->
+           Request (File_configurations, path)
          | sexp ->
            let msg = Printf.sprintf "Bad input: %s" (Sexp.to_string sexp) in
            Unknown msg)
@@ -168,8 +172,8 @@ end = struct
          | Ok config ->
            let configuration =
              match request with
-             | `File -> Merlin.Processed.get config ~file
-             | `File_configurations ->
+             | Commands.File -> Merlin.Processed.get config ~file
+             | File_configurations ->
                Merlin.Processed.configurations config ~file
                |> Option.map ~f:Merlin_conf.make_configurations
            in
@@ -237,8 +241,8 @@ end = struct
      | Ok config -> config
      | Error msg ->
        (match request with
-        | `File -> Merlin_conf.make_error msg
-        | `File_configurations -> Merlin_conf.make_configurations_error msg))
+        | Commands.File -> Merlin_conf.make_error msg
+        | File_configurations -> Merlin_conf.make_configurations_error msg))
     >>| Merlin_conf.to_stdout
   ;;
 
@@ -263,13 +267,8 @@ end = struct
     let rec main () =
       match Commands.read_input stdin with
       | Halt -> Fiber.return ()
-      | File path ->
-        let* () = print_merlin_conf ~selected_context ~request:`File path in
-        main ()
-      | File_configurations path ->
-        let* () =
-          print_merlin_conf ~selected_context ~request:`File_configurations path
-        in
+      | Request (request, path) ->
+        let* () = print_merlin_conf ~selected_context ~request path in
         main ()
       | Unknown msg ->
         Merlin_conf.to_stdout (Merlin_conf.make_error msg);
