@@ -30,9 +30,10 @@ and Merlin directives, using the same schema as Merlin's decoder.
        (UNIT_NAME example)
        (USE_PPX_CACHE))))))
 
-Absolute source paths and build paths select the same configuration.
+Absolute source paths, build paths and preprocessed filenames select the same
+configuration.
 
-  $ for file in "$PWD/example.ml" _build/default/example.ml; do
+  $ for file in "$PWD/example.ml" _build/default/example.ml example.pp.ml; do
   >   query_ocaml_merlin_configurations_pp "$file" | diff implementation.out -
   > done
 
@@ -40,6 +41,7 @@ The interface has the same directives but its own source kind.
 
   $ sed 's/KIND implementation/KIND interface/' implementation.out > interface.out
   $ query_ocaml_merlin_configurations_pp example.mli | diff interface.out -
+  $ query_ocaml_merlin_configurations_pp example.pp.mli | diff interface.out -
 
 The legacy directives are unchanged. Wrapping them in the new envelope gives
 exactly the same canonical S-expression as the plural request.
@@ -91,6 +93,16 @@ commands do not end the session; Halt does.
      (KIND interface)
        (UNIT_NAME example)
    (UNIT_NAME example)
+
+Malformed or truncated canonical S-expressions end the session with a diagnostic
+on stderr, but no protocol response.
+
+  $ printf 'invalid' | dune ocaml-merlin > response
+  Bad input: invalid character 'i', expected '(', ')' or '0'..'9'
+  $ test ! -s response
+  $ printf '(4:File7:example' | dune ocaml-merlin > response
+  Bad input: premature end of input
+  $ test ! -s response
 
 An unreadable configuration also returns a tagged error, without changing the
 legacy error response.
