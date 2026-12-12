@@ -146,8 +146,9 @@ while even a nested source file gets a private, writable copy.
   $ cat "$pkg_dir/source/nested/input"
   original
 
-In symlink mode the dependency is a symbolic link, but the package's source
-file is still a regular file and editing it leaves the staged source intact.
+In symlink mode the dependency is accessed directly as a regular file outside
+the sandbox, while the package's source file is a private regular file and
+editing it leaves the staged source intact.
 Skip this case on Windows, where Dune does not support symlink sandboxing.
 
   $ cat > symlink-config <<'EOF'
@@ -155,7 +156,7 @@ Skip this case on Windows, where Dune does not support symlink sandboxing.
   > (sandboxing_preference none symlink)
   > EOF
   $ cat > symlink.expected <<'EOF'
-  > symbolic link
+  > regular file
   > 1
   > regular file
   > 1

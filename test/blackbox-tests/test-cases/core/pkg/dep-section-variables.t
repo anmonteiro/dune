@@ -1,4 +1,4 @@
-Test that dependency section variables expand to correct relative paths and
+Test that dependency section variables expand to correct absolute paths and
 that installed artifacts are accessible through those paths.
 
 Per the opam spec, lib, libexec, share, etc, doc append the package name
@@ -37,7 +37,7 @@ Create a dependency package "dep" that installs files into every section.
   >   )))
   > EOF
 
-Section variables expanded via (system) produce relative paths:
+Section variables expanded via (system) produce absolute paths:
 
   $ make_lockpkg system-consumer <<'EOF'
   > (version 0.0.1)
@@ -71,16 +71,16 @@ Section variables expanded via (system) produce relative paths:
   > EOF
 
   $ build_pkg system-consumer
-  ../../dep/target/lib/dep
-  ../../dep/target/lib/dep
-  ../../dep/target/bin
-  ../../dep/target/sbin
-  ../../dep/target/share/dep
-  ../../dep/target/etc/dep
-  ../../dep/target/doc/dep
-  ../../dep/target/man
-  ../../dep/target/lib/toplevel
-  ../../dep/target/lib/stublibs
+  $TESTCASE_ROOT/_build/_private/default/.pkg/dep/target/lib/dep
+  $TESTCASE_ROOT/_build/_private/default/.pkg/dep/target/lib/dep
+  $TESTCASE_ROOT/_build/_private/default/.pkg/dep/target/bin
+  $TESTCASE_ROOT/_build/_private/default/.pkg/dep/target/sbin
+  $TESTCASE_ROOT/_build/_private/default/.pkg/dep/target/share/dep
+  $TESTCASE_ROOT/_build/_private/default/.pkg/dep/target/etc/dep
+  $TESTCASE_ROOT/_build/_private/default/.pkg/dep/target/doc/dep
+  $TESTCASE_ROOT/_build/_private/default/.pkg/dep/target/man
+  $TESTCASE_ROOT/_build/_private/default/.pkg/dep/target/lib/toplevel
+  $TESTCASE_ROOT/_build/_private/default/.pkg/dep/target/lib/stublibs
   lib-data
   libexec-data
   bin-data
