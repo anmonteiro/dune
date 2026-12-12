@@ -71,7 +71,7 @@ Qualified module references work in a `melange.emit` stanza too:
 
   $ mkdir qualified
   $ cd qualified
-  $ make_melange_project 3.25 1.0
+  $ make_melange_project 3.26 1.0
   $ mkdir foo
   $ echo 'This is not OCaml.' >foo/bar.ml
   $ cat >dune <<'EOF'
@@ -89,13 +89,54 @@ Qualified module references work in a `melange.emit` stanza too:
   $ dune build @mel
   $ cd ..
 
+Missing preprocessing and lint references in emit stanzas remain accepted
+before Dune 3.26:
+
+  $ echo 'let marker = "qualified"' >qualified/foo/bar.ml
+  $ for version in 3.25 3.26; do
+  >   cat >qualified/dune-project <<EOF
+  > (lang dune $version)
+  > (using melange 1.0)
+  > EOF
+  >   for field in preprocess lint; do
+  >     echo "$version $field"
+  >     cat >qualified/dune <<EOF
+  > (include_subdirs qualified)
+  > (melange.emit
+  >  (target output)
+  >  (modules Foo.Bar)
+  >  (alias mel)
+  >  (emit_stdlib false)
+  >  ($field (per_module ((action (run true)) Missing))))
+  > EOF
+  >     dune build --root=qualified @mel
+  >   done
+  > done
+  3.25 preprocess
+  3.25 lint
+  3.26 preprocess
+  Entering directory 'qualified'
+  File "dune", line 7, characters 46-53:
+  7 |  (preprocess (per_module ((action (run true)) Missing))))
+                                                    ^^^^^^^
+  Error: Module Missing doesn't exist.
+  Leaving directory 'qualified'
+  3.26 lint
+  Entering directory 'qualified'
+  File "dune", line 7, characters 40-47:
+  7 |  (lint (per_module ((action (run true)) Missing))))
+                                              ^^^^^^^
+  Error: Module Missing doesn't exist.
+  Leaving directory 'qualified'
+  [1]
+
 Mixed libraries can select disjoint module sets for OCaml and Melange. Shared
 lint settings may refer to modules from either set, including `.melange.ml`
 sources:
 
   $ mkdir mixed
   $ cat >mixed/dune-project <<'EOF'
-  > (lang dune 3.25)
+  > (lang dune 3.26)
   > (using melange 1.0)
   > EOF
   $ touch mixed/a.ml mixed/b.melange.ml mixed/excluded.ml
@@ -135,7 +176,7 @@ other mode; those mappings are simply unused in this mode:
   > EOF
   $ dune build --root=mixed @all
 
-A reference missing from both modes is currently accepted silently:
+A reference missing from both modes is rejected:
 
   $ cat >mixed/dune <<'EOF'
   > (library
@@ -146,8 +187,15 @@ A reference missing from both modes is currently accepted silently:
   >  (preprocess (per_module ((action (run cat %{input-file})) Missing))))
   > EOF
   $ dune build --root=mixed @all
+  Entering directory 'mixed'
+  File "dune", line 6, characters 59-66:
+  6 |  (preprocess (per_module ((action (run cat %{input-file})) Missing))))
+                                                                 ^^^^^^^
+  Error: Module Missing doesn't exist.
+  Leaving directory 'mixed'
+  [1]
 
-A module excluded from both modes is also silently accepted:
+A module excluded from both modes is also rejected:
 
   $ cat >mixed/dune <<'EOF'
   > (library
@@ -158,9 +206,15 @@ A module excluded from both modes is also silently accepted:
   >  (lint (per_module ((action (run true)) Excluded))))
   > EOF
   $ dune build --root=mixed @all
+  Entering directory 'mixed'
+  File "dune", line 6, characters 40-48:
+  6 |  (lint (per_module ((action (run true)) Excluded))))
+                                              ^^^^^^^^
+  Error: Module Excluded doesn't exist.
+  Leaving directory 'mixed'
+  [1]
 
-Modules selected only by a disabled mode should not count as library members,
-but their references are currently accepted:
+Modules selected only by a disabled mode do not count as library members:
 
   $ cat >mixed/dune <<'EOF'
   > (library
@@ -171,6 +225,13 @@ but their references are currently accepted:
   >  (preprocess (per_module ((action (run cat %{input-file})) B))))
   > EOF
   $ dune build --root=mixed @all
+  Entering directory 'mixed'
+  File "dune", line 6, characters 59-60:
+  6 |  (preprocess (per_module ((action (run cat %{input-file})) B))))
+                                                                 ^
+  Error: Module B doesn't exist.
+  Leaving directory 'mixed'
+  [1]
 
   $ cat >mixed/dune <<'EOF'
   > (library
@@ -181,3 +242,10 @@ but their references are currently accepted:
   >  (preprocess (per_module ((action (run cat %{input-file})) A))))
   > EOF
   $ dune build --root=mixed @all
+  Entering directory 'mixed'
+  File "dune", line 6, characters 59-60:
+  6 |  (preprocess (per_module ((action (run cat %{input-file})) A))))
+                                                                 ^
+  Error: Module A doesn't exist.
+  Leaving directory 'mixed'
+  [1]

@@ -676,6 +676,58 @@ let compile_context_data lib ~sctx ~dir_contents ~expander ~scope ~for_ =
   let* source_modules =
     Dir_contents.ml dir_contents ~for_ >>= Ml_sources.modules ~libs ~for_:(Library lib_id)
   in
+  let* () =
+    if lib.dune_version < (3, 26)
+    then Memo.return ()
+    else (
+      let preprocess =
+        match for_ with
+        | Ocaml -> lib.buildable.preprocess
+        | Melange -> lib.buildable.melange_preprocess
+      in
+      let references =
+        Module_reference.Per_item.explicit_references preprocess.config
+        @ Module_reference.Per_item.explicit_references lib.buildable.lint
+      in
+      match references with
+      | [] -> Memo.return ()
+      | _ :: _ ->
+        let module_paths modules =
+          Modules.fold_user_written
+            modules
+            ~init:Module_name.Path.Set.empty
+            ~f:(fun module_ paths -> Module_name.Path.Set.add paths (Module.path module_))
+        in
+        let missing =
+          let paths = module_paths source_modules in
+          List.filter references ~f:(fun reference ->
+            not (Module_name.Path.Set.mem paths (Module_reference.path reference)))
+        in
+        (match missing with
+         | [] -> Memo.return ()
+         | _ :: _ ->
+           (* Shared lint and preprocessing may refer to modules selected only
+              by the other declared mode, even if its compiler is unavailable. *)
+           let { Lib_mode.Map.ocaml = { byte; native }; melange } =
+             Lib_info.modes (Lib.info local_lib)
+           in
+           let for_, enabled =
+             match for_ with
+             | Ocaml -> Compilation_mode.Melange, melange
+             | Melange -> Ocaml, byte || native
+           in
+           let+ paths =
+             if enabled
+             then
+               let+ modules =
+                 Dir_contents.ml dir_contents ~for_
+                 >>= Ml_sources.modules ~libs ~for_:(Library lib_id)
+               in
+               module_paths modules
+             else Memo.return Module_name.Path.Set.empty
+           in
+           List.iter missing ~f:(Module_reference.validate_exists ~modules:paths)))
+  in
   let+ cctx =
     cctx
       lib
