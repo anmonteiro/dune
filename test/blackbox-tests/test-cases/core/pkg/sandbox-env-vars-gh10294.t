@@ -3,8 +3,8 @@ relocated into the sandbox.
 
 Dependency path variables (PATH, OCAMLPATH, OCAMLTOP_INCLUDE_PATH, MANPATH,
 CAML_LD_LIBRARY_PATH, OCAMLFIND_IGNORE_DUPS_IN) point to
-_build/_private/default/.pkg/dep/target/... outside .sandbox/, even though
-dep is staged inside the sandbox.
+_build/_private/default/.pkg/dep/target/... outside .sandbox/, which matches
+dependency packages not being staged into the sandbox.
 
 OPAM_SWITCH_PREFIX points to the current package's own target directory
 outside .sandbox/, rather than the sandboxed target directory being populated
@@ -54,7 +54,7 @@ during the build/install action.
 
   $ build_pkg consumer 2>&1 | censor
   PWD=$PWD/_build/.sandbox/$DIGEST/_private/default/.pkg/consumer/source
-  dep-in-sandbox=yes
+  dep-in-sandbox=no
   PATH=$PWD/_build/_private/default/.pkg/dep/target/bin
   OCAMLPATH=$PWD/_build/_private/default/.pkg/dep/target/lib
   OCAMLTOP_INCLUDE_PATH=$PWD/_build/_private/default/.pkg/dep/target/lib/toplevel
