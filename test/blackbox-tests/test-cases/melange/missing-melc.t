@@ -141,7 +141,7 @@ unavailable:
 
   $ mkdir shared-per-module
   $ cat >shared-per-module/dune-project <<'EOF'
-  > (lang dune 3.25)
+  > (lang dune 3.26)
   > (using melange 1.0)
   > EOF
   $ touch shared-per-module/a.ml shared-per-module/b.melange.ml
