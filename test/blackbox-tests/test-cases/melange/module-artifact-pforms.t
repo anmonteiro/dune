@@ -17,7 +17,14 @@ libraries.
   > let x = 42
   > EOF
 
-The Melange compiler produces all four module artifacts.
+Requesting an interface artifact does not compile the implementation.
+
+  $ dune build .foo.objs/melange/foo.cmti
+  $ ls _build/default/.foo.objs/melange/foo.* | sort
+  _build/default/.foo.objs/melange/foo.cmi
+  _build/default/.foo.objs/melange/foo.cmti
+
+The remaining module artifacts can still be requested directly.
 
   $ dune build .foo.objs/melange/foo.{cmi,cmj,cmt,cmti}
   $ ls _build/default/.foo.objs/melange/foo.* | sort
@@ -88,3 +95,14 @@ For an interface-only module, the cmj variable expands to an empty string.
   $ touch cmj-version/interface-only/intf_only.mli
   $ dune build --root=cmj-version @interface-only/artifact
   <>
+
+Private compilation of a mixed-mode library uses the OCaml context.
+
+  $ cat > dune <<'EOF'
+  > (library
+  >  (name foo)
+  >  (modes melange byte))
+  > EOF
+  $ dune ocaml top-module foo.ml > /dev/null
+  $ test -f _build/default/.topmod/foo.ml/foo.cmo
+  $ test ! -e _build/default/.topmod/foo.ml/foo.cmj
