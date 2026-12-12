@@ -192,6 +192,7 @@ let project_rule sctx project =
     Rules.Produce.Alias.add_deps
       ocaml_index_alias
       (let open Action_builder.O in
-       let* indexes, _ = context_indexes ctx ~for_:Ocaml in
-       Action_builder.paths_existing indexes))
+       let* ocaml, _ = context_indexes ctx ~for_:Ocaml
+       and+ melange, _ = context_indexes ctx ~for_:Melange in
+       Action_builder.paths_existing (ocaml @ melange)))
 ;;
