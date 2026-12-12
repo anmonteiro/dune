@@ -89,13 +89,66 @@ Qualified module references work in a `melange.emit` stanza too:
   $ dune build @mel
   $ cd ..
 
+Missing preprocessing and lint references in emit stanzas should remain
+accepted before Dune 3.26. Currently they are also rejected in 3.25:
+
+  $ echo 'let marker = "qualified"' >qualified/foo/bar.ml
+  $ for version in 3.25 3.26; do
+  >   cat >qualified/dune-project <<EOF
+  > (lang dune $version)
+  > (using melange 1.0)
+  > EOF
+  >   for field in preprocess lint; do
+  >     echo "$version $field"
+  >     cat >qualified/dune <<EOF
+  > (include_subdirs qualified)
+  > (melange.emit
+  >  (target output)
+  >  (modules Foo.Bar)
+  >  (alias mel)
+  >  (emit_stdlib false)
+  >  ($field (per_module ((action (run true)) Missing))))
+  > EOF
+  >     dune build --root=qualified @mel
+  >   done
+  > done
+  3.25 preprocess
+  Entering directory 'qualified'
+  File "dune", line 7, characters 46-53:
+  7 |  (preprocess (per_module ((action (run true)) Missing))))
+                                                    ^^^^^^^
+  Error: Module Missing doesn't exist.
+  Leaving directory 'qualified'
+  3.25 lint
+  Entering directory 'qualified'
+  File "dune", line 7, characters 40-47:
+  7 |  (lint (per_module ((action (run true)) Missing))))
+                                              ^^^^^^^
+  Error: Module Missing doesn't exist.
+  Leaving directory 'qualified'
+  3.26 preprocess
+  Entering directory 'qualified'
+  File "dune", line 7, characters 46-53:
+  7 |  (preprocess (per_module ((action (run true)) Missing))))
+                                                    ^^^^^^^
+  Error: Module Missing doesn't exist.
+  Leaving directory 'qualified'
+  3.26 lint
+  Entering directory 'qualified'
+  File "dune", line 7, characters 40-47:
+  7 |  (lint (per_module ((action (run true)) Missing))))
+                                              ^^^^^^^
+  Error: Module Missing doesn't exist.
+  Leaving directory 'qualified'
+  [1]
+
 Mixed libraries can select disjoint module sets for OCaml and Melange. Shared
 lint settings may refer to modules from either set, including `.melange.ml`
 sources:
 
   $ mkdir mixed
   $ cat >mixed/dune-project <<'EOF'
-  > (lang dune 3.25)
+  > (lang dune 3.26)
   > (using melange 1.0)
   > EOF
   $ touch mixed/a.ml mixed/b.melange.ml mixed/excluded.ml

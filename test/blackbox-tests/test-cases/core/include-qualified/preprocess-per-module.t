@@ -18,8 +18,10 @@ Regression test for GH-15578: qualified modules can be selected in
 
   $ dune build
 
-Explicit references must name modules selected by the stanza:
+Starting with Dune 3.26, explicit references must name modules selected by
+the stanza:
 
+  $ make_dune_project 3.26
   $ cat >dune <<'EOF'
   > (include_subdirs qualified)
   > (library
@@ -131,6 +133,33 @@ Older language versions continue to accept missing references:
   > EOF
   $ dune build --root=version-gate
 
+This must also remain compatible with Dune 3.25, including dotted references.
+Currently both preprocessing and lint references are rejected:
+
+  $ echo '(lang dune 3.25)' >version-gate/dune-project
+  $ dune build --root=version-gate
+  Entering directory 'version-gate'
+  File "dune", line 4, characters 59-66:
+  4 |  (preprocess (per_module ((action (run cat %{input-file})) Missing)))
+                                                                 ^^^^^^^
+  Error: Module Missing doesn't exist.
+  Leaving directory 'version-gate'
+  [1]
+  $ cat >version-gate/dune <<'EOF'
+  > (include_subdirs qualified)
+  > (library
+  >  (name x)
+  >  (lint (per_module ((action (run true)) Foo.Missing))))
+  > EOF
+  $ dune build --root=version-gate
+  Entering directory 'version-gate'
+  File "dune", line 4, characters 40-51:
+  4 |  (lint (per_module ((action (run true)) Foo.Missing))))
+                                              ^^^^^^^^^^^
+  Error: Module Foo.Missing doesn't exist.
+  Leaving directory 'version-gate'
+  [1]
+
 They are rejected when the effective `(include_subdirs)` mode is not
 `qualified`:
 
@@ -212,6 +241,54 @@ The full path can also select the sole module of an executable:
   > EOF
   $ dune exec --root=singleton-executable ./main.exe
   singleton
+
+Executable preprocessing and lint references should be checked only from
+Dune 3.26. Currently they are also rejected in 3.25:
+
+  $ echo 'let () = ()' >singleton-executable/foo/main.ml
+  $ for version in 3.25 3.26; do
+  >   echo "(lang dune $version)" >singleton-executable/dune-project
+  >   for field in preprocess lint; do
+  >     echo "$version $field"
+  >     cat >singleton-executable/dune <<EOF
+  > (include_subdirs qualified)
+  > (executable
+  >  (name main)
+  >  (modules Foo.Main)
+  >  ($field (per_module ((action (run true)) Missing))))
+  > EOF
+  >     dune build --root=singleton-executable
+  >   done
+  > done
+  3.25 preprocess
+  Entering directory 'singleton-executable'
+  File "dune", line 5, characters 46-53:
+  5 |  (preprocess (per_module ((action (run true)) Missing))))
+                                                    ^^^^^^^
+  Error: Module Missing doesn't exist.
+  Leaving directory 'singleton-executable'
+  3.25 lint
+  Entering directory 'singleton-executable'
+  File "dune", line 5, characters 40-47:
+  5 |  (lint (per_module ((action (run true)) Missing))))
+                                              ^^^^^^^
+  Error: Module Missing doesn't exist.
+  Leaving directory 'singleton-executable'
+  3.26 preprocess
+  Entering directory 'singleton-executable'
+  File "dune", line 5, characters 46-53:
+  5 |  (preprocess (per_module ((action (run true)) Missing))))
+                                                    ^^^^^^^
+  Error: Module Missing doesn't exist.
+  Leaving directory 'singleton-executable'
+  3.26 lint
+  Entering directory 'singleton-executable'
+  File "dune", line 5, characters 40-47:
+  5 |  (lint (per_module ((action (run true)) Missing))))
+                                              ^^^^^^^
+  Error: Module Missing doesn't exist.
+  Leaving directory 'singleton-executable'
+  [1]
 
 A module group interface is named by the group path, without repeating the
 last component:
