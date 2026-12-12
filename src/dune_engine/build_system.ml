@@ -617,6 +617,7 @@ and execute_action_for_rule
   in
   Sandbox.with_
     ~mode:sandbox_mode
+    ~cancellation
     (Option.value ~default:Ignore corrections)
     ~rule_loc:loc
     ~dirs:sandbox_dirs
