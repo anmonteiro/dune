@@ -285,18 +285,14 @@ let insert_dune_dep depends dune_version =
 
 let rec already_requires_odoc : Package_constraint.t -> bool = function
   | Uop _ | Bop _ -> true
-  | Bvar (String_literal _) -> false
-  | Bvar (Variable var) ->
-    Dune_lang.Package_variable_name.(one_of var [ with_doc; build; post ])
+  | Bvar var -> Dune_lang.Package_variable_name.(one_of var [ with_doc; build; post ])
   | And l -> List.for_all ~f:already_requires_odoc l
   | Or l -> List.exists ~f:already_requires_odoc l
   | Not t -> not (already_requires_odoc t)
 ;;
 
 let insert_odoc_dep depends =
-  let with_doc : Package_constraint.t =
-    Bvar (Variable Dune_lang.Package_variable_name.with_doc)
-  in
+  let with_doc : Package_constraint.t = Bvar Dune_lang.Package_variable_name.with_doc in
   let odoc_dep = { Package_dependency.name = odoc_name; constraint_ = Some with_doc } in
   let rec loop acc = function
     | [] -> List.rev (odoc_dep :: acc)
