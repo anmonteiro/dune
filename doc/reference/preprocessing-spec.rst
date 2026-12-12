@@ -137,6 +137,11 @@ module-by-module basis by using the ``(per-module ...)`` syntax. For instance::
 The modules ``Foo`` and ``Bar`` will be preprocessed with ``pp.sh X=1``, and
 ``Baz`` will be preprocessed with ``pp.sh X=2``.
 
+Starting with Dune language 3.26, module references in ``per_module`` preprocessing
+and lint settings must name modules selected by the stanza. Libraries declaring
+both OCaml and Melange modes accept modules selected by either mode. Earlier
+language versions ignore references to modules that are not selected.
+
 .. _preprocessor-deps:
 
 Preprocessor Dependencies

@@ -133,18 +133,11 @@ Older language versions continue to accept missing references:
   > EOF
   $ dune build --root=version-gate
 
-This must also remain compatible with Dune 3.25, including dotted references.
-Currently both preprocessing and lint references are rejected:
+This remains compatible with Dune 3.25, including dotted references in
+preprocessing and lint settings:
 
   $ echo '(lang dune 3.25)' >version-gate/dune-project
   $ dune build --root=version-gate
-  Entering directory 'version-gate'
-  File "dune", line 4, characters 59-66:
-  4 |  (preprocess (per_module ((action (run cat %{input-file})) Missing)))
-                                                                 ^^^^^^^
-  Error: Module Missing doesn't exist.
-  Leaving directory 'version-gate'
-  [1]
   $ cat >version-gate/dune <<'EOF'
   > (include_subdirs qualified)
   > (library
@@ -152,16 +145,9 @@ Currently both preprocessing and lint references are rejected:
   >  (lint (per_module ((action (run true)) Foo.Missing))))
   > EOF
   $ dune build --root=version-gate
-  Entering directory 'version-gate'
-  File "dune", line 4, characters 40-51:
-  4 |  (lint (per_module ((action (run true)) Foo.Missing))))
-                                              ^^^^^^^^^^^
-  Error: Module Foo.Missing doesn't exist.
-  Leaving directory 'version-gate'
-  [1]
 
-They are rejected when the effective `(include_subdirs)` mode is not
-`qualified`:
+Qualified references are rejected when the effective `(include_subdirs)` mode
+is not `qualified`:
 
   $ mkdir unqualified
   $ cat >unqualified/dune-project <<'EOF'
@@ -191,7 +177,7 @@ leaf name. Different preprocessors must be applied to each one:
 
   $ mkdir exact
   $ cat >exact/dune-project <<'EOF'
-  > (lang dune 3.25)
+  > (lang dune 3.26)
   > EOF
   $ mkdir exact/foo
   $ echo 'This is not OCaml.' >exact/bar.ml
@@ -225,7 +211,7 @@ The full path can also select the sole module of an executable:
 
   $ mkdir singleton-executable
   $ cat >singleton-executable/dune-project <<'EOF'
-  > (lang dune 3.25)
+  > (lang dune 3.26)
   > EOF
   $ mkdir singleton-executable/foo
   $ echo 'This is not OCaml.' >singleton-executable/foo/main.ml
@@ -242,8 +228,7 @@ The full path can also select the sole module of an executable:
   $ dune exec --root=singleton-executable ./main.exe
   singleton
 
-Executable preprocessing and lint references should be checked only from
-Dune 3.26. Currently they are also rejected in 3.25:
+Executable preprocessing and lint references are checked only from Dune 3.26:
 
   $ echo 'let () = ()' >singleton-executable/foo/main.ml
   $ for version in 3.25 3.26; do
@@ -261,19 +246,7 @@ Dune 3.26. Currently they are also rejected in 3.25:
   >   done
   > done
   3.25 preprocess
-  Entering directory 'singleton-executable'
-  File "dune", line 5, characters 46-53:
-  5 |  (preprocess (per_module ((action (run true)) Missing))))
-                                                    ^^^^^^^
-  Error: Module Missing doesn't exist.
-  Leaving directory 'singleton-executable'
   3.25 lint
-  Entering directory 'singleton-executable'
-  File "dune", line 5, characters 40-47:
-  5 |  (lint (per_module ((action (run true)) Missing))))
-                                              ^^^^^^^
-  Error: Module Missing doesn't exist.
-  Leaving directory 'singleton-executable'
   3.26 preprocess
   Entering directory 'singleton-executable'
   File "dune", line 5, characters 46-53:
@@ -295,7 +268,7 @@ last component:
 
   $ mkdir group-interface
   $ cat >group-interface/dune-project <<'EOF'
-  > (lang dune 3.25)
+  > (lang dune 3.26)
   > EOF
   $ mkdir group-interface/foo
   $ echo 'This is not OCaml.' >group-interface/foo/foo.ml
@@ -330,7 +303,7 @@ resolution:
 
   $ mkdir selected
   $ cat >selected/dune-project <<'EOF'
-  > (lang dune 3.25)
+  > (lang dune 3.26)
   > EOF
   $ mkdir selected/foo
   $ echo 'This is not OCaml.' >selected/foo/generated.fallback.ml
@@ -362,7 +335,7 @@ repeated trie component:
 
   $ mkdir selected-group
   $ cat >selected-group/dune-project <<'EOF'
-  > (lang dune 3.25)
+  > (lang dune 3.26)
   > EOF
   $ mkdir selected-group/foo
   $ echo 'This is not OCaml.' >selected-group/foo/foo.fallback.ml
@@ -399,7 +372,7 @@ The effective mode of a `(subdir ...)` stanza is used for validation:
 
   $ mkdir subdir-stanza
   $ cat >subdir-stanza/dune-project <<'EOF'
-  > (lang dune 3.25)
+  > (lang dune 3.26)
   > EOF
   $ mkdir -p subdir-stanza/nested/foo
   $ echo 'This is not OCaml.' >subdir-stanza/nested/foo/bar.ml

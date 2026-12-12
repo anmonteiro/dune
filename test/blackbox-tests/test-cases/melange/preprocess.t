@@ -71,7 +71,7 @@ Qualified module references work in a `melange.emit` stanza too:
 
   $ mkdir qualified
   $ cd qualified
-  $ make_melange_project 3.25 1.0
+  $ make_melange_project 3.26 1.0
   $ mkdir foo
   $ echo 'This is not OCaml.' >foo/bar.ml
   $ cat >dune <<'EOF'
@@ -89,8 +89,8 @@ Qualified module references work in a `melange.emit` stanza too:
   $ dune build @mel
   $ cd ..
 
-Missing preprocessing and lint references in emit stanzas should remain
-accepted before Dune 3.26. Currently they are also rejected in 3.25:
+Missing preprocessing and lint references in emit stanzas remain accepted
+before Dune 3.26:
 
   $ echo 'let marker = "qualified"' >qualified/foo/bar.ml
   $ for version in 3.25 3.26; do
@@ -113,19 +113,7 @@ accepted before Dune 3.26. Currently they are also rejected in 3.25:
   >   done
   > done
   3.25 preprocess
-  Entering directory 'qualified'
-  File "dune", line 7, characters 46-53:
-  7 |  (preprocess (per_module ((action (run true)) Missing))))
-                                                    ^^^^^^^
-  Error: Module Missing doesn't exist.
-  Leaving directory 'qualified'
   3.25 lint
-  Entering directory 'qualified'
-  File "dune", line 7, characters 40-47:
-  7 |  (lint (per_module ((action (run true)) Missing))))
-                                              ^^^^^^^
-  Error: Module Missing doesn't exist.
-  Leaving directory 'qualified'
   3.26 preprocess
   Entering directory 'qualified'
   File "dune", line 7, characters 46-53:
