@@ -38,7 +38,7 @@ val expand_with_formatted_diffs
   -> targets_dir:Path.Build.t
   -> targets:Path.Build.t Targets_spec.t
   -> expander:Expander.t
-  -> Action.Full.t Action_builder.With_targets.t Memo.t
+  -> (Action.Full.t Action_builder.With_targets.t * Copy_line_directive.copy list) Memo.t
 
 (** [what] as the same meaning as the argument of
     [Expander.Expanding_what.User_action_without_targets] *)

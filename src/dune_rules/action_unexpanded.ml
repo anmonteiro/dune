@@ -48,7 +48,7 @@ module Action_expander : sig
     -> chdir:Path.Build.t
     -> targets_dir:Path.Build.t option
     -> expander:Expander.t
-    -> 'a Action_builder.With_targets.t Memo.t
+    -> ('a Action_builder.With_targets.t * Copy_line_directive.copy list) Memo.t
 
   val with_expander : (Expander.t -> 'a t Memo.t) -> 'a t
   val bind_action_builder : 'a t -> f:('a -> 'b Action_builder.t) -> 'b t
@@ -61,6 +61,7 @@ module Action_expander : sig
     (* Evaluate a path in a position of target, such as in [(with-stdout-to
        <target> ...)] *)
     val target : String_with_vars.t -> Path.Build.t t
+    val copy_line_directive : String_with_vars.t -> String_with_vars.t -> Action.Full.t t
 
     (* Evaluate a path in a position of dependency, such as in [(cat <dep>)] *)
     val dep : String_with_vars.t -> Path.t t
@@ -105,6 +106,7 @@ end = struct
 
   type collector =
     { file_targets : Loc.t Path.Build.Map.t (** We only infer file targets *)
+    ; copies : Copy_line_directive.copy list
     ; deps : deps
     ; deps_if_exist : deps
     }
@@ -154,10 +156,12 @@ end = struct
 
   let run t ~chdir ~targets_dir ~expander =
     let deps = Action_builder.return Path.Set.empty in
-    let acc = { file_targets = Path.Build.Map.empty; deps; deps_if_exist = deps } in
+    let acc =
+      { file_targets = Path.Build.Map.empty; copies = []; deps; deps_if_exist = deps }
+    in
     let env = { expander; infer = true; dir = chdir } in
     Memo.map (t env acc) ~f:(fun (b, acc) ->
-      let { file_targets; deps; deps_if_exist } = acc in
+      let { file_targets; copies; deps; deps_if_exist } = acc in
       (* A file can be inferred as both a dependency and a target, for
          instance:
 
@@ -187,12 +191,13 @@ end = struct
       Option.iter targets_dir ~f:(fun targets_dir ->
         Path.Build.Map.iteri file_targets ~f:(fun path loc ->
           validate_target_dir ~targets_dir ~loc targets path));
-      Action_builder.with_targets
-        ~targets
-        (let+ () = deps >>= Action_builder.path_set
-         and+ () = deps_if_exist >>= action_builder_path_set_if_exist
-         and+ res = b in
-         res))
+      ( Action_builder.with_targets
+          ~targets
+          (let+ () = deps >>= Action_builder.path_set
+           and+ () = deps_if_exist >>= action_builder_path_set_if_exist
+           and+ res = b in
+           res)
+      , copies ))
   ;;
 
   let chdir dir t env acc =
@@ -233,8 +238,8 @@ end = struct
   ;;
 
   let no_infer t env acc =
-    let+! x, _acc = t { env with infer = false } acc in
-    x, acc
+    let+! x, { copies; _ } = t { env with infer = false } acc in
+    x, { acc with copies }
   ;;
 
   module O = struct
@@ -411,6 +416,14 @@ end = struct
 
     let target = add_or_remove_target ~what:"Target" ~f:Path.Build.Map.set
 
+    let copy_line_directive source dest env acc =
+      let*! src, acc = dep source env acc in
+      let+! dst, acc = target dest env acc in
+      let copy = Action_builder.both src dst in
+      ( Action_builder.map copy ~f:(fun (src, dst) -> Copy_line_directive.action ~src ~dst)
+      , { acc with copies = copy :: acc.copies } )
+    ;;
+
     let prog_args_and_deps ~force_host sw env acc =
       let b =
         let dir = Path.build env.dir in
@@ -575,14 +588,7 @@ let rec expand_action ~format_generated_diffs (t : Dune_lang.Action.t)
     let+ x = E.dep x
     and+ y = E.target y in
     O.Symlink (x, y) |> Action.Full.make
-  | Copy_and_add_line_directive (x, y) ->
-    A.with_expander (fun expander ->
-      Expander.context expander
-      |> Context.DB.get
-      |> Memo.map ~f:(fun context ->
-        let+ x = E.dep x
-        and+ y = E.target y in
-        Copy_line_directive.action context ~src:x ~dst:y |> Action.Full.make))
+  | Copy_and_add_line_directive (x, y) -> E.copy_line_directive x y
   | System x ->
     let+ x = E.string x in
     O.System x |> Action.Full.make
@@ -684,7 +690,7 @@ let expand_targetless
   let expander =
     Expander.set_expanding_what expander (User_action_without_targets { what })
   in
-  let* { Action_builder.With_targets.build = action; targets } =
+  let* { Action_builder.With_targets.build = action; targets }, _ =
     expand_action ~format_generated_diffs t
     |> Action_expander.run ~chdir ~targets_dir:None ~expander
     |> Action_builder.of_memo
@@ -740,7 +746,7 @@ let expand_internal
     in
     Expander.set_expanding_what expander (User_action targets_written_by_user)
   in
-  let+! { Action_builder.With_targets.build = action; targets } =
+  let+! { Action_builder.With_targets.build = action; targets }, copies =
     expand_action ~format_generated_diffs t
     |> Action_expander.run ~chdir ~targets_dir:(Some targets_dir) ~expander
   in
@@ -760,10 +766,25 @@ let expand_internal
       Targets.combine targets (Targets.create ~files ~dirs)
   in
   let build = finish_action action ~chdir ~sandbox ~env in
-  Action_builder.with_targets ~targets build
+  Action_builder.with_targets ~targets build, copies
 ;;
 
-let expand = expand_internal Do_not_format
+let expand t sandbox ~loc ~chdir ~deps ~targets_dir ~targets ~expander =
+  let+! action, _ =
+    expand_internal
+      Do_not_format
+      t
+      sandbox
+      ~loc
+      ~chdir
+      ~deps
+      ~targets_dir
+      ~targets
+      ~expander
+  in
+  action
+;;
+
 let expand_with_formatted_diffs sctx = expand_internal (Format sctx)
 
 (* We re-export [Dune_lang.Action] in the end to avoid polluting the inferred
