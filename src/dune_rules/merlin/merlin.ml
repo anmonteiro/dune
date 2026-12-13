@@ -183,6 +183,7 @@ module Processed = struct
   type configuration =
     { config : config
     ; per_file_config : file_config Path.Build.Map.t
+    ; copies : Path.Build.t list Path.Build.Map.t
     ; pp_config : pp_flag option Module_reference.Per_item.t
     ; for_ : Compilation_mode.t
     }
@@ -243,6 +244,7 @@ module Processed = struct
     type t =
       { config : config
       ; modules : module_config list
+      ; copies : (Path.Build.t * Path.Build.t) list
       ; pp_config : pp_flag option Module_reference.Per_item.t
       ; readers : string Nonempty_list.t String.Map.t
       ; for_ : Compilation_mode.t
@@ -254,7 +256,7 @@ module Processed = struct
 
     let name = "merlin-conf"
     let sharing = false
-    let version = 16
+    let version = 17
 
     let repr =
       Repr.view Repr.string ~to_:(fun _ -> "Use [dune ocaml dump-dot-merlin] instead")
@@ -263,7 +265,12 @@ module Processed = struct
 
   module Persist = Dune_util.Persistent.Make (D)
 
-  let index_configuration { Unindexed.config; modules; pp_config; readers; for_ } =
+  let index_configuration { Unindexed.config; modules; copies; pp_config; readers; for_ } =
+    let copies =
+      List.fold_left copies ~init:Path.Build.Map.empty ~f:(fun acc (src, dst) ->
+        Path.Build.Map.add_multi acc src dst)
+      |> Path.Build.Map.map ~f:(List.sort ~compare:Path.Build.compare)
+    in
     let per_file_config =
       (* Module rows are stored in reverse fold order. Keep the original order
          when choosing between entries with the same extensionless path. *)
@@ -290,7 +297,7 @@ module Processed = struct
             (src, config) :: (src_without_extension, fallback) :: acc))
       |> Path.Build.Map.of_list_reduce ~f:(fun existing _ -> existing)
     in
-    { config; per_file_config; pp_config; for_ }
+    { config; per_file_config; copies; pp_config; for_ }
   ;;
 
   let load_file f =
@@ -528,7 +535,27 @@ module Processed = struct
     to_sexp ~unit_name ~opens ~pp ~reader config
   ;;
 
-  let get_configuration { per_file_config; for_; _ } ~file ~allow_ambiguous =
+  let follow_copies =
+    let rec loop destinations visited acc = function
+      | [] -> List.rev acc
+      | path :: rest ->
+        if Path.Build.Set.mem visited path
+        then loop destinations visited acc rest
+        else (
+          let visited = Path.Build.Set.add visited path in
+          let rest =
+            match Path.Build.Map.find destinations path with
+            | None -> rest
+            | Some paths -> paths @ rest
+          in
+          loop destinations visited (path :: acc) rest)
+    in
+    fun destinations path ->
+      let paths = Path.Build.Map.find destinations path |> Option.value ~default:[] in
+      loop destinations (Path.Build.Set.singleton path) [] paths
+  ;;
+
+  let get_configuration { per_file_config; copies; for_; _ } ~file ~allow_ambiguous =
     let open Option.O in
     let* match_kind, ({ kind; _ } as module_config) =
       let find file =
@@ -539,7 +566,7 @@ module Processed = struct
       match find file with
       | Some config -> Some (Exact_or_copy, config)
       | None ->
-        (match Copy_line_directive.DB.follow file |> List.filter_map ~f:find with
+        (match follow_copies copies file |> List.filter_map ~f:find with
          | config :: rest ->
            let same_source { module_config; kind; _ } =
              String.equal config.module_config.unit_name module_config.unit_name
@@ -558,8 +585,7 @@ module Processed = struct
               We choose to fallback by a lookup by filename without extension.
 
               This is too rough but, really, preprocessors should emit copy
-              line directives instead and then Dune should have the database
-              similar to Copy_line_directive to handle this. *)
+              line directives instead and Dune should track those mappings. *)
            let+ ({ module_config = { sources; _ }; _ } as fallback) =
              Path.Build.Map.find per_file_config (remove_extension file)
            in
@@ -851,9 +877,11 @@ module Unprocessed = struct
     { ident : Merlin_ident.t
     ; config : config
     ; modules : Modules.With_vlib.t
+    ; compile_info : Lib.Compile.t
     }
 
   let make
+        ~compile_info
         ~requires_compile
         ~requires_hidden
         ~stdlib_dir
@@ -895,7 +923,7 @@ module Unprocessed = struct
       ; parameters
       }
     in
-    { ident; config; modules }
+    { ident; config; modules; compile_info }
   ;;
 
   let encode_command =
@@ -1107,8 +1135,78 @@ module Unprocessed = struct
     Action_builder.of_memo dirs
   ;;
 
+  (* Start at the paths indexed by Merlin. Only expand sources that can
+     contribute to this configuration, including intermediate copies. *)
+  let copy_sources sctx ~dir ~for_ ~compile_info modules =
+    let open Action_builder.O in
+    let* contents = Action_builder.of_memo (Dir_contents.get sctx ~dir)
+    and* selects =
+      Lib.Compile.resolved_selects compile_info ~for_
+      |> Resolve.Memo.peek
+      |> Action_builder.of_memo
+    in
+    let sources =
+      List.fold_left
+        (Result.value selects ~default:[])
+        ~init:(Dir_contents.copy_sources contents)
+        ~f:(fun sources { Lib.Compile.Resolved_select.src_fn; dst_fn; loc = _ } ->
+          match Resolve.peek src_fn with
+          | Error _ -> sources
+          | Ok src ->
+            let dst = Ml_sources.source_in_dir ~dir dst_fn ~for_ in
+            let src = Path.Build.append_local dir src in
+            Path.Build.Map.set sources dst (Action_builder.return (Some src)))
+    in
+    let add_source sources dst rest =
+      match Path.Build.Map.find sources dst with
+      | None -> rest
+      | Some source -> (dst, source) :: rest
+    in
+    let next src rest =
+      let context_dir = Context.build_dir (Super_context.context sctx) in
+      if not (Path.Build.is_descendant src ~of_:context_dir)
+      then Action_builder.return rest
+      else if Path.Build.equal (Path.Build.parent_exn src) dir
+      then Action_builder.return (add_source sources src rest)
+      else (
+        let src_dir = Path.Build.parent_exn src in
+        let+ contents = Action_builder.of_memo (Dir_contents.get sctx ~dir:src_dir) in
+        add_source (Dir_contents.copy_sources contents) src rest)
+    in
+    let rec loop seen copies = function
+      | [] -> Action_builder.return copies
+      | (dst, source) :: rest ->
+        if Path.Build.Set.mem seen dst
+        then loop seen copies rest
+        else (
+          let seen = Path.Build.Set.add seen dst in
+          let* src =
+            (* A fallback rule is inactive if its target exists in the source tree. *)
+            let* rule = Action_builder.of_memo (Load_rules.get_rule dst) in
+            match rule with
+            | None | Some { info = Source_file_copy _; _ } -> Action_builder.return None
+            | Some _ -> source
+          in
+          match src with
+          | None -> loop seen copies rest
+          | Some src ->
+            let* rest = next src rest in
+            loop seen ((src, dst) :: copies) rest)
+    in
+    if Path.Build.Map.is_empty sources
+    then Action_builder.return []
+    else (
+      let roots =
+        List.fold_left modules ~init:[] ~f:(fun acc (m : Processed.module_config) ->
+          List.fold_left m.sources ~init:acc ~f:(fun acc { Processed.path; _ } ->
+            add_source sources path (add_source sources (remove_extension path) acc)))
+      in
+      loop Path.Build.Set.empty [] roots)
+  ;;
+
   let process
         ({ modules
+         ; compile_info
          ; ident = _
          ; config =
              { stdlib_dir
@@ -1154,7 +1252,7 @@ module Unprocessed = struct
         else Action_builder.return ((), None)
     in
     let pp_deps = Processed.union_pp_deps pp_config_deps preprocessor_deps in
-    let+ config, indexes_digest =
+    let* config, indexes_digest =
       let* stdlib_dir =
         Action_builder.of_memo
         @@
@@ -1241,7 +1339,7 @@ module Unprocessed = struct
         ; pp_deps
         }
       , indexes_digest )
-    and+ source_dirs =
+    and* source_dirs =
       Action_builder.of_memo
         (let open Memo.O in
          let+ dirs = Memo.List.filter_map more_src_dirs ~f:Source_tree.find_dir in
@@ -1302,7 +1400,9 @@ module Unprocessed = struct
           let opens = Modules.With_vlib.local_open modules m in
           { Processed.opens; module_path; unit_name; sources } :: init)
     in
+    let+ copies = copy_sources sctx ~dir ~for_ ~compile_info module_configs in
     ( { Processed.Unindexed.config
+      ; copies
       ; modules = module_configs
       ; pp_config
       ; readers

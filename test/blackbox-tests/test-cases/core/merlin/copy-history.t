@@ -1,4 +1,4 @@
-Merlin follows a previous copy# mapping even when only the line directive
+Merlin stops following a previous copy# mapping even when the line directive
 survives in the final target.
 
   $ make_dune_project 3.16
@@ -24,9 +24,9 @@ the directive but does not register a mapping to foo.ml.
   $ query_ocaml_merlin_pp foo.ml | grep UNIT_NAME
    (UNIT_NAME foo)
   $ query_ocaml_merlin_pp original.txt | grep -E 'UNIT_NAME|ERROR'
-   (UNIT_NAME foo)
+  ((ERROR "No config found for file original.txt. Try calling 'dune build'."))
 
-A fresh build produces identical output but no mapping to foo.ml.
+A fresh build produces identical output and the same Merlin configuration.
 
   $ mv _build _previous
   $ dune build @check foo.ml
@@ -35,3 +35,19 @@ A fresh build produces identical output but no mapping to foo.ml.
    (UNIT_NAME foo)
   $ query_ocaml_merlin_pp original.txt | grep -E 'UNIT_NAME|ERROR'
   ((ERROR "No config found for file original.txt. Try calling 'dune build'."))
+
+Rebuilding just the configuration picks up a new copy# rule, even for an
+explicit target inside no-infer. The copy itself has not run.
+
+  $ echo 'let value = 0' > other.txt
+  $ cat > dune <<EOF
+  > (library (name foo))
+  > (rule
+  >  (target foo.ml)
+  >  (deps other.txt)
+  >  (action (no-infer (copy# other.txt %{target}))))
+  > EOF
+  $ dune build .merlin-conf/lib-foo
+  $ diff _previous/default/foo.ml _build/default/foo.ml
+  $ query_ocaml_merlin_pp other.txt | grep UNIT_NAME
+   (UNIT_NAME foo)
