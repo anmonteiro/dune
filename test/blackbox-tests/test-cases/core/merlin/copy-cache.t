@@ -1,5 +1,5 @@
-Restoring a copy# target from the shared cache loses the Merlin mapping
-from the original source to the target.
+Building with a warm shared cache preserves the Merlin mapping from the
+original source to the copy# target.
 
   $ make_dune_project 3.16
   $ export DUNE_CACHE_ROOT="$PWD/.cache" DUNE_CACHE=enabled DUNE_SANDBOX=copy
@@ -20,4 +20,4 @@ Start with an empty build directory but keep the shared cache.
   $ query_ocaml_merlin_pp foo.ml | grep UNIT_NAME
    (UNIT_NAME foo)
   $ query_ocaml_merlin_pp input.txt | grep -E 'UNIT_NAME|ERROR'
-  ((ERROR "No config found for file input.txt. Try calling 'dune build'."))
+   (UNIT_NAME foo)

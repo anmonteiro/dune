@@ -120,13 +120,16 @@ end
 module A = Action_ext.Make (Spec)
 
 let action (context : Context.t) ~src ~dst =
-  A.action (src, dst, if Context.merlin context then Spec.Yes else No)
+  (* A shared cache hit would restore the target without recording its
+     source in the workspace's copy database. *)
+  if Context.merlin context
+  then Action.Full.make ~can_go_in_shared_cache:false (A.action (src, dst, Spec.Yes))
+  else Action.Full.make (A.action (src, dst, Spec.No))
 ;;
 
 let builder context ~src ~dst =
   let open Action_builder.O in
   Action_builder.with_file_targets
     ~file_targets:[ dst ]
-    (Action_builder.path src
-     >>> Action_builder.return (Action.Full.make (action context ~src ~dst)))
+    (Action_builder.path src >>> Action_builder.return (action context ~src ~dst))
 ;;
