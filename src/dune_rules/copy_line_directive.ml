@@ -18,8 +18,8 @@ module DB = struct
   let needs_dumping = ref false
   let file = Path.relative Path.build_dir ".copy-db"
 
+  (* Only the build process keeps the table between actions. *)
   let t =
-    (* This mutable table is safe: it's only observed by [$ dune ocaml merlin] *)
     lazy
       (match Persistent.load file with
        | None -> Path.Build.Table.create 128
@@ -44,25 +44,6 @@ module DB = struct
       |> Path.Build.Map.map ~f:(List.sort ~compare:Path.Build.compare)
   ;;
 
-  (* A separate build can atomically replace the database between requests
-     to the same Merlin server. Keep the reader independent of the writer. *)
-  let destinations =
-    let cached = ref None in
-    fun () ->
-      match Path.Untracked.stat file with
-      | Error _ ->
-        cached := None;
-        Path.Build.Map.empty
-      | Ok { st_dev; st_ino; st_size; st_mtime; _ } ->
-        let stamp = st_dev, st_ino, st_size, st_mtime in
-        (match !cached with
-         | Some (previous, paths) when Poly.equal previous stamp -> paths
-         | _ ->
-           let paths = load_destinations () in
-           cached := Some (stamp, paths);
-           paths)
-  ;;
-
   let follow =
     let rec loop destinations visited acc = function
       | [] -> List.rev acc
@@ -79,7 +60,7 @@ module DB = struct
           loop destinations visited (path :: acc) rest)
     in
     fun path ->
-      let destinations = destinations () in
+      let destinations = load_destinations () in
       let paths = Path.Build.Map.find destinations path |> Option.value ~default:[] in
       loop destinations (Path.Build.Set.singleton path) [] paths
   ;;
