@@ -469,6 +469,8 @@ end = struct
   end
 end
 
+let dune_version expander = Expander.project expander |> Dune_project.dune_version
+
 type format_generated_diffs =
   | Do_not_format
   | Format of Super_context.t
@@ -555,7 +557,7 @@ let rec expand_action ~format_generated_diffs (t : Dune_lang.Action.t)
     O.Echo l |> Action.Full.make
   | Cat xs ->
     A.with_expander (fun expander ->
-      let version = Expander.project expander |> Dune_project.dune_version in
+      let version = dune_version expander in
       let open Action_expander.O in
       Memo.return
         (if version >= (3, 10)
@@ -644,7 +646,7 @@ let rec expand_action ~format_generated_diffs (t : Dune_lang.Action.t)
     Cram_exec.action script |> Action.Full.make
   | Format_dune_file (src, dst) ->
     A.with_expander (fun expander ->
-      let version = Expander.project expander |> Dune_project.dune_version in
+      let version = dune_version expander in
       let open Action_expander.O in
       Memo.return
         (let+ src = E.dep src
