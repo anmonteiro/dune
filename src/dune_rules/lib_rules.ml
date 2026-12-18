@@ -669,10 +669,17 @@ let resolve_compile_info (lib : Library.t) ~dir ~scope =
   lib_id, local_lib, compile_info
 ;;
 
-let compile_context_data lib ~sctx ~dir_contents ~expander ~scope ~for_ =
+let compile_context_data
+      (lib : Library.t)
+      ~sctx
+      ~dir_contents
+      ~expander
+      ~scope
+      ~for_
+      (lib_id, local_lib, compile_info)
+  =
   let dir = Dir_contents.dir dir_contents in
   let libs = Scope.libs scope in
-  let* lib_id, local_lib, compile_info = resolve_compile_info lib ~dir ~scope in
   let* source_modules =
     Dir_contents.ml dir_contents ~for_ >>= Ml_sources.modules ~libs ~for_:(Library lib_id)
   in
@@ -693,8 +700,10 @@ let compile_context_data lib ~sctx ~dir_contents ~expander ~scope ~for_ =
 ;;
 
 let compile_context lib ~sctx ~dir_contents ~expander ~scope ~for_ =
+  let dir = Dir_contents.dir dir_contents in
+  let* resolved = resolve_compile_info lib ~dir ~scope in
   let+ _, _, _, cctx =
-    compile_context_data lib ~sctx ~dir_contents ~expander ~scope ~for_
+    compile_context_data lib ~sctx ~dir_contents ~expander ~scope ~for_ resolved
   in
   cctx
 ;;
@@ -728,9 +737,9 @@ let compile_context_of_local_lib sctx (local_lib : Lib.Local.t) ~for_ =
 let rules (lib : Library.t) ~sctx ~dir_contents ~expander ~scope =
   let dir = Dir_contents.dir dir_contents in
   let buildable = lib.buildable in
-  let f ~for_ =
+  let f ~for_ resolved =
     let* local_lib, compile_info, source_modules, cctx =
-      compile_context_data lib ~sctx ~dir_contents ~expander ~scope ~for_
+      compile_context_data lib ~sctx ~dir_contents ~expander ~scope ~for_ resolved
     in
     let* () =
       let { Mode.Dict.byte; _ } = Lib_info.archives (Lib.info local_lib) in
@@ -779,14 +788,15 @@ let rules (lib : Library.t) ~sctx ~dir_contents ~expander ~scope =
       Compilation_mode.Set.of_lib_mode_set effective_modes
     in
     Memo.parallel_map (Compilation_mode.Set.to_list modes) ~f:(fun for_ ->
-      let* _, _, compile_info = resolve_compile_info lib ~dir ~scope in
+      let* resolved = resolve_compile_info lib ~dir ~scope in
+      let _, _, compile_info = resolved in
       let* () = Buildable_rules.gen_select_rules sctx compile_info ~dir ~for_ in
       let+ r =
         Buildable_rules.with_lib_deps
           (Super_context.context sctx)
           merlin_ident
           ~dir
-          ~f:(fun () -> f ~for_)
+          ~f:(fun () -> f ~for_ resolved)
       in
       for_, Some r)
   in
