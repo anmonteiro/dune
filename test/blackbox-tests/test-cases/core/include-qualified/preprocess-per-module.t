@@ -18,9 +18,10 @@ Regression test for GH-15578: qualified modules can be selected in
 
   $ dune build
 
-Explicit references should name modules selected by the stanza, but a missing
-module is currently accepted silently:
+Starting with Dune 3.26, explicit references must name modules selected by
+the stanza:
 
+  $ make_dune_project 3.26
   $ cat >dune <<'EOF'
   > (include_subdirs qualified)
   > (library
@@ -32,8 +33,13 @@ module is currently accepted silently:
   > EOF
 
   $ dune build
+  File "dune", line 7, characters 30-37:
+  7 |      (run cat %{input-file})) Missing))))
+                                    ^^^^^^^
+  Error: Module Missing doesn't exist.
+  [1]
 
-A missing lint reference is also silently accepted:
+A missing lint reference is also rejected:
 
   $ cat >dune <<'EOF'
   > (include_subdirs qualified)
@@ -42,8 +48,13 @@ A missing lint reference is also silently accepted:
   >  (lint (per_module ((action (run true)) Missing))))
   > EOF
   $ dune build
+  File "dune", line 4, characters 40-47:
+  4 |  (lint (per_module ((action (run true)) Missing))))
+                                              ^^^^^^^
+  Error: Module Missing doesn't exist.
+  [1]
 
-An existing module excluded from the stanza is silently accepted too:
+An existing module excluded from the stanza is rejected too:
 
   $ touch foo/excluded.ml
   $ cat >dune <<'EOF'
@@ -54,6 +65,11 @@ An existing module excluded from the stanza is silently accepted too:
   >  (preprocess (per_module ((action (run cat %{input-file})) Foo.Excluded))))
   > EOF
   $ dune build
+  File "dune", line 5, characters 59-71:
+  5 |  (preprocess (per_module ((action (run cat %{input-file})) Foo.Excluded))))
+                                                                 ^^^^^^^^^^^^
+  Error: Module Foo.Excluded doesn't exist.
+  [1]
 
 A slash-separated source path is rejected with a hint for the corresponding
 logical module reference:
@@ -117,8 +133,21 @@ Older language versions continue to accept missing references:
   > EOF
   $ dune build --root=version-gate
 
-They are rejected when the effective `(include_subdirs)` mode is not
-`qualified`:
+This remains compatible with Dune 3.25, including dotted references in
+preprocessing and lint settings:
+
+  $ echo '(lang dune 3.25)' >version-gate/dune-project
+  $ dune build --root=version-gate
+  $ cat >version-gate/dune <<'EOF'
+  > (include_subdirs qualified)
+  > (library
+  >  (name x)
+  >  (lint (per_module ((action (run true)) Foo.Missing))))
+  > EOF
+  $ dune build --root=version-gate
+
+Qualified references are rejected when the effective `(include_subdirs)` mode
+is not `qualified`:
 
   $ mkdir unqualified
   $ cat >unqualified/dune-project <<'EOF'
@@ -148,7 +177,7 @@ leaf name. Different preprocessors must be applied to each one:
 
   $ mkdir exact
   $ cat >exact/dune-project <<'EOF'
-  > (lang dune 3.25)
+  > (lang dune 3.26)
   > EOF
   $ mkdir exact/foo
   $ echo 'This is not OCaml.' >exact/bar.ml
@@ -182,7 +211,7 @@ The full path can also select the sole module of an executable:
 
   $ mkdir singleton-executable
   $ cat >singleton-executable/dune-project <<'EOF'
-  > (lang dune 3.25)
+  > (lang dune 3.26)
   > EOF
   $ mkdir singleton-executable/foo
   $ echo 'This is not OCaml.' >singleton-executable/foo/main.ml
@@ -199,12 +228,47 @@ The full path can also select the sole module of an executable:
   $ dune exec --root=singleton-executable ./main.exe
   singleton
 
+Executable preprocessing and lint references are checked only from Dune 3.26:
+
+  $ echo 'let () = ()' >singleton-executable/foo/main.ml
+  $ for version in 3.25 3.26; do
+  >   echo "(lang dune $version)" >singleton-executable/dune-project
+  >   for field in preprocess lint; do
+  >     echo "$version $field"
+  >     cat >singleton-executable/dune <<EOF
+  > (include_subdirs qualified)
+  > (executable
+  >  (name main)
+  >  (modules Foo.Main)
+  >  ($field (per_module ((action (run true)) Missing))))
+  > EOF
+  >     dune build --root=singleton-executable
+  >   done
+  > done
+  3.25 preprocess
+  3.25 lint
+  3.26 preprocess
+  Entering directory 'singleton-executable'
+  File "dune", line 5, characters 46-53:
+  5 |  (preprocess (per_module ((action (run true)) Missing))))
+                                                    ^^^^^^^
+  Error: Module Missing doesn't exist.
+  Leaving directory 'singleton-executable'
+  3.26 lint
+  Entering directory 'singleton-executable'
+  File "dune", line 5, characters 40-47:
+  5 |  (lint (per_module ((action (run true)) Missing))))
+                                              ^^^^^^^
+  Error: Module Missing doesn't exist.
+  Leaving directory 'singleton-executable'
+  [1]
+
 A module group interface is named by the group path, without repeating the
 last component:
 
   $ mkdir group-interface
   $ cat >group-interface/dune-project <<'EOF'
-  > (lang dune 3.25)
+  > (lang dune 3.26)
   > EOF
   $ mkdir group-interface/foo
   $ echo 'This is not OCaml.' >group-interface/foo/foo.ml
@@ -239,7 +303,7 @@ resolution:
 
   $ mkdir selected
   $ cat >selected/dune-project <<'EOF'
-  > (lang dune 3.25)
+  > (lang dune 3.26)
   > EOF
   $ mkdir selected/foo
   $ echo 'This is not OCaml.' >selected/foo/generated.fallback.ml
@@ -271,7 +335,7 @@ repeated trie component:
 
   $ mkdir selected-group
   $ cat >selected-group/dune-project <<'EOF'
-  > (lang dune 3.25)
+  > (lang dune 3.26)
   > EOF
   $ mkdir selected-group/foo
   $ echo 'This is not OCaml.' >selected-group/foo/foo.fallback.ml
@@ -308,7 +372,7 @@ The effective mode of a `(subdir ...)` stanza is used for validation:
 
   $ mkdir subdir-stanza
   $ cat >subdir-stanza/dune-project <<'EOF'
-  > (lang dune 3.25)
+  > (lang dune 3.26)
   > EOF
   $ mkdir -p subdir-stanza/nested/foo
   $ echo 'This is not OCaml.' >subdir-stanza/nested/foo/bar.ml

@@ -504,9 +504,17 @@ let find_library t lib_id =
 
 let virtual_modules ~lookup_vlib ~libs ~for_ ~version vlib =
   let+ modules =
-    match Lib_info.modules vlib ~for_ with
+    match Lib_info.modules_by_mode vlib with
     | External modules ->
-      Option.value_exn modules |> Modules.With_vlib.drop_vlib |> Memo.return
+      let modules =
+        match Compilation_mode.Per_mode.get modules ~for_ with
+        | Some modules -> modules
+        | None ->
+          (* Virtual module names and wrapping are shared by both modes. A mixed
+             library installed without Melange only has OCaml metadata. *)
+          Compilation_mode.Per_mode.choose modules |> Option.value_exn
+      in
+      Modules.With_vlib.drop_vlib modules |> Memo.return
     | Local ->
       let src_dir = Lib_info.src_dir vlib |> Path.as_in_build_dir_exn in
       lookup_vlib ~dir:src_dir
@@ -753,6 +761,23 @@ let has_instances (lib : Buildable.t) =
 let validate_qualified_module_references ~include_subdirs per_module =
   Module_reference.Per_item.explicit_references per_module
   |> List.iter ~f:(Module_reference.validate_qualified ~include_subdirs)
+;;
+
+let validate_module_references ~version ~modules ~preprocess ~lint =
+  if version >= (3, 26)
+  then (
+    let references =
+      Module_reference.Per_item.explicit_references preprocess
+      @ Module_reference.Per_item.explicit_references lint
+    in
+    match references with
+    | [] -> ()
+    | _ :: _ ->
+      let module_paths =
+        Module_trie.fold modules ~init:Module_name.Path.Set.empty ~f:(fun module_ acc ->
+          Module_name.Path.Set.add acc (Module.path module_))
+      in
+      List.iter references ~f:(Module_reference.validate_exists ~modules:module_paths))
 ;;
 
 let validate_buildable_preprocessing ~include_subdirs ~for_ buildable =
@@ -1254,7 +1279,12 @@ let modules_of_stanzas =
         ~for_:Ocaml
     in
     let () =
-      validate_buildable_preprocessing ~include_subdirs ~for_:Ocaml exes.buildable
+      validate_buildable_preprocessing ~include_subdirs ~for_:Ocaml exes.buildable;
+      validate_module_references
+        ~version:exes.dune_version
+        ~modules
+        ~preprocess:exes.buildable.preprocess.config
+        ~lint:exes.buildable.lint
     in
     let has_instances = has_instances exes.buildable in
     let modules =
@@ -1390,11 +1420,11 @@ let modules_of_stanzas =
            | Tests.T tests ->
              make_tests ~dir ~expander ~include_subdirs ~modules ~project tests
            | Melange_stanzas.Emit.T mel ->
+             let version = Dune_project.dune_version project in
              let obj_dir =
                Obj_dir.make_for_exe_target ~dir (Melange_stanzas.Emit.exe_target mel)
              in
              let+ sources, modules =
-               let version = Dune_project.dune_version project in
                Modules_field_evaluator.eval
                  ~expander
                  ~modules
@@ -1409,7 +1439,12 @@ let modules_of_stanzas =
              in
              let () =
                validate_qualified_module_references ~include_subdirs mel.preprocess.config;
-               validate_qualified_module_references ~include_subdirs mel.lint
+               validate_qualified_module_references ~include_subdirs mel.lint;
+               validate_module_references
+                 ~version
+                 ~modules
+                 ~preprocess:mel.preprocess.config
+                 ~lint:mel.lint
              in
              let modules =
                Modules.make_wrapped
