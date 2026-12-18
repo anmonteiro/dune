@@ -37,6 +37,7 @@ val build_include_flags
     Does not include output (-o) or source (-c) arguments. *)
 val c_compile_args
   :  sctx:Super_context.t
+  -> project:Dune_project.t
   -> dir:Path.Build.t
   -> expander:Expander.t
   -> loc:Loc.t
