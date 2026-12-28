@@ -58,14 +58,14 @@ action. The old source no longer maps to foo.ml.
   $ query_ocaml_merlin_pp first.txt | grep -E 'ERROR|UNIT_NAME'
   ((ERROR "No config found for file first.txt. Try calling 'dune build'."))
 
-When the overlay contains the same bytes as the copy#, the original
-mapping survives even though the plain copy replaced the child.
+The mapping is also removed if the overlay contains the same bytes
+as the copy#.
 
   $ printf '# 1 "first.txt"\nlet value = 44\n' > overlay/input.txt
   $ dune build foo.ml
   $ diff overlay/input.txt _build/default/gen/input.txt
   $ query_ocaml_merlin_pp first.txt | grep -E 'ERROR|UNIT_NAME'
-   (UNIT_NAME foo)
+  ((ERROR "No config found for file first.txt. Try calling 'dune build'."))
 
 An overlay that leaves the child alone should keep the mapping.
 

@@ -89,10 +89,26 @@ module DB = struct
     | Other
     | From of Path.Build.t * write option
 
-  let writes action =
+  let overlay_contains ~staged writes path =
+    let exists () = Result.is_ok (Path.Untracked.stat path) in
+    match path, staged with
+    | In_build_dir file, _ when Path.Build.Map.mem writes file -> true
+    | In_build_dir _, Some staged ->
+      (* A staged directory includes descendants not listed individually. *)
+      let staged = Lazy.force staged in
+      let rec under_staged_directory path =
+        match Path.parent path with
+        | None -> false
+        | Some dir -> Path.Set.mem staged dir || under_staged_directory dir
+      in
+      Path.Set.mem staged path || (under_staged_directory path && exists ())
+    | _ -> exists ()
+  ;;
+
+  let writes ~staged targets action =
     let check_output = ref false in
     let other acc dst =
-      check_output := true;
+      if Path.Build.Map.mem acc dst then check_output := true;
       Path.Build.Map.set acc dst Other
     in
     let rec collect acc (action : Action.t) =
@@ -105,7 +121,18 @@ module DB = struct
          | None ->
            check_output := true;
            acc)
-      (* A directory copy can also overwrite children of [dst]. *)
+      | Copy (src, dst) when Targets.Produced.mem_dir targets dst ->
+        (* A recursive copy overlays only the children present in [src].
+           Their bytes may be identical to the earlier copy#. *)
+        let prefix = Path.build dst in
+        Path.Build.Map.mapi acc ~f:(fun path write ->
+          match write with
+          | Other -> Other
+          | From _ ->
+            (match Path.drop_prefix (Path.build path) ~prefix with
+             | Some rel when overlay_contains ~staged acc (Path.append_local src rel) ->
+               Other
+             | _ -> write))
       | Copy (_, dst)
       | Symlink (_, dst)
       | Hardlink (_, dst)
@@ -158,8 +185,8 @@ module DB = struct
     same
   ;;
 
-  let compound targets action =
-    let writes, check_output = writes action in
+  let compound ~staged targets action =
+    let writes, check_output = writes ~staged targets action in
     (* Only link to an input of the rule or to the version of a produced
        intermediate that was actually read. Temporaries must be followed. *)
     let still_current src previous ic =
@@ -194,21 +221,21 @@ module DB = struct
     Path.Build.Map.filter_mapi writes ~f:resolve
   ;;
 
-  let rec sources (action : Action.t) targets =
+  let rec sources ~staged (action : Action.t) targets =
     match action with
     | Chdir (_, action)
     | Setenv (_, _, action)
     | Setenv_path (_, _, action)
     | With_accepted_exit_codes (_, action)
     | Redirect_in (_, _, action)
-    | Ignore (_, action) -> sources action targets
+    | Ignore (_, action) -> sources ~staged action targets
     | Extension _ ->
       (match A.of_action action with
        | Some { src = In_build_dir src; dst; merlin = true }
          when Targets.Produced.mem targets dst -> Path.Build.Map.singleton dst src
        | _ -> Path.Build.Map.empty)
     | Progn _ | Pipe _ | Concurrent _ | Redirect_out _ | Redirect_out_atomic _ ->
-      compound targets action
+      compound ~staged targets action
     | _ -> Path.Build.Map.empty
   ;;
 
@@ -237,8 +264,8 @@ module DB = struct
         state := Dirty;
         Path.Build.Table.remove origins dst)
     in
-    let produced ~generation action targets =
-      let current = sources action targets in
+    let produced ~generation ~staged action targets =
+      let current = sources ~staged action targets in
       (* A cache hit can reuse another rule's byte-identical output. *)
       if Path.Build.Table.length origins > 0
       then

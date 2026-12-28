@@ -9,9 +9,9 @@ let observer =
 
 let forget path = (Lazy.force observer).remove path
 
-let observe ~action targets =
+let observe ~staged ~action targets =
   let generation = (Workspace_cache.rule_cache ()).generation in
-  (Lazy.force observer).produced ~generation action targets
+  (Lazy.force observer).produced ~generation ~staged action targets
 ;;
 
 let flush_artifacts () =

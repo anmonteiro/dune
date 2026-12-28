@@ -567,6 +567,13 @@ let filenames_outside_build_dir (dir : Path.Outside_build_dir.t) =
   | External dir -> load_external_dir dir
 ;;
 
+let sandbox_inputs facts execution_parameters =
+  let expand_aliases =
+    Execution_parameters.expand_aliases_in_sandbox execution_parameters
+  in
+  Dep.Facts.for_sandboxing facts ~expand_aliases
+;;
+
 let rec build_alias alias = Memo.exec (Lazy.force build_alias_memo) alias
 
 and build_file_digest path =
@@ -761,11 +768,7 @@ and execute_action_for_rule
     =
     match sandbox_mode with
     | None -> Dep.Facts.For_sandboxing.empty
-    | Some _ ->
-      let expand_aliases =
-        Execution_parameters.expand_aliases_in_sandbox execution_parameters
-      in
-      Dep.Facts.for_sandboxing facts ~expand_aliases
+    | Some _ -> sandbox_inputs facts execution_parameters
   in
   with_locks ~cancellation locks ~f:(fun () ->
     Sandbox.with_
@@ -996,7 +999,14 @@ and execute_rule_action
           ~promote_source:config.promote_source
     in
     (match rule_kind with
-     | Normal_rule -> Rule_cache.observe ~action:action_ast produced_targets
+     | Normal_rule ->
+       let staged =
+         match sandbox_mode with
+         | Some _ when not (Filename.Set.is_empty targets.dirs) ->
+           Some (lazy (sandbox_inputs facts execution_parameters).staged)
+         | _ -> None
+       in
+       Rule_cache.observe ~staged ~action:action_ast produced_targets
      | Anonymous_action _ -> ());
     produced_targets)
   (* jeremidimino: We need to include the dependencies discovered while

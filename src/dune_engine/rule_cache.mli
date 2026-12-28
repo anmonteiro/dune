@@ -23,7 +23,11 @@ val lookup
   -> Digest.t Targets.Produced.t option Fiber.t
 
 (** Record the outputs claimed by the artifact index after validation. *)
-val observe : action:Action.t -> Digest.t Targets.Produced.t -> unit
+val observe
+  :  staged:Path.Set.t Lazy.t option
+  -> action:Action.t
+  -> Digest.t Targets.Produced.t
+  -> unit
 
 (** Publish changes before returning a build result, if the index was used. *)
 val flush_artifacts : unit -> unit

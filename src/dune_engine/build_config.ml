@@ -98,7 +98,12 @@ type origin_index = Path.Build.t Path.Build.Table.t * (Time.t * int) option
 
 type output_observer =
   { remove : Path.Build.t -> unit
-  ; produced : generation:int -> Action.t -> Digest.t Targets.Produced.t -> unit
+  ; produced :
+      generation:int
+      -> staged:Path.Set.t Lazy.t option
+      -> Action.t
+      -> Digest.t Targets.Produced.t
+      -> unit
   ; publish :
       generation:int
       -> valid:(Path.Build.t -> generation:int -> bool)

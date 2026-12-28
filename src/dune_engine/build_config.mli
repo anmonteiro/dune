@@ -83,12 +83,18 @@ end
     of the last snapshot published for external readers. *)
 type origin_index = Path.Build.t Path.Build.Table.t * (Time.t * int) option
 
-(** [produced] runs after validation, including on cache hits. [publish]
-    checks directory invalidations with [valid] and returns [None] when the
-    workspace cache needs no update. *)
+(** [produced] runs after validation, including on cache hits. For sandboxed
+    rules with directory outputs, [staged] describes the inputs visible in
+    the sandbox. [publish] checks directory invalidations with [valid] and
+    returns [None] when the workspace cache needs no update. *)
 type output_observer =
   { remove : Path.Build.t -> unit
-  ; produced : generation:int -> Action.t -> Digest.t Targets.Produced.t -> unit
+  ; produced :
+      generation:int
+      -> staged:Path.Set.t Lazy.t option
+      -> Action.t
+      -> Digest.t Targets.Produced.t
+      -> unit
   ; publish :
       generation:int
       -> valid:(Path.Build.t -> generation:int -> bool)
