@@ -222,8 +222,6 @@ module DB = struct
     ; flush = dump
     }
   ;;
-
-  let () = At_exit.at_exit_ignore Dune_trace.at_exit dump
 end
 
 let action (context : Context.t) ~src ~dst =

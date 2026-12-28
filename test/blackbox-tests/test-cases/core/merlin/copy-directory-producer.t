@@ -19,6 +19,16 @@ Replacing a directory target should drop mappings for its previous contents.
   $ lookup "copy# first.txt"
   let value = 42
    (UNIT_NAME foo)
+
+Recreating the directory can produce a new mapping at the same path.
+
+  $ echo 'let value = 44' > first.txt
+  $ lookup "copy# first.txt"
+  let value = 44
+   (UNIT_NAME foo)
+
+A replacement without a copy# should invalidate the mapping.
+
   $ lookup "run cp second.txt"
   let value = 43
   ((ERROR "No config found for file first.txt. Try calling 'dune build'."))

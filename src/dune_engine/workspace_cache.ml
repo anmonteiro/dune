@@ -224,7 +224,7 @@ module Rule_cache = struct
   type t =
     { rules : Entry.t Path.Build.Table.t
     ; digests : digest Path.Build.Table.t
-    ; mutable indexed : unit Path.Build.Table.t option
+    ; mutable indexed : int Path.Build.Table.t option
     ; invalidated_subtrees : int Path.Build.Table.t
     ; mutable generation : int
     }
@@ -242,7 +242,7 @@ module Rule_cache = struct
           ~get:(fun t -> t.digests)
       ; Repr.mutable_field
           "indexed"
-          (Repr.option (Repr.abstract (Path.Build.Table.to_dyn Dyn.unit)))
+          (Repr.option (Repr.abstract (Path.Build.Table.to_dyn Dyn.int)))
           ~get:(fun t -> t.indexed)
       ; Repr.field
           "invalidated_subtrees"

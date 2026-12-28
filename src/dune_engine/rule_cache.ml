@@ -2,7 +2,6 @@ open Import
 open Dune_cache.Hit_or_miss
 
 let artifacts = lazy (Build_config.get ()).artifacts
-let flush_artifacts () = if Lazy.is_val artifacts then (Lazy.force artifacts).flush ()
 
 (* Stores information for deciding if a rule needs to be re-executed. *)
 module Database = struct
@@ -34,7 +33,7 @@ module Database = struct
     | None ->
       let paths = Path.Build.Table.create 16 in
       List.iter ((Lazy.force artifacts).initial ()) ~f:(fun path ->
-        Path.Build.Table.set paths path ());
+        Path.Build.Table.set paths path t.generation);
       t.indexed <- Some paths;
       paths
   ;;
@@ -106,23 +105,41 @@ module Database = struct
         None)
   ;;
 
+  let pending_invalidations = ref false
+
   let remove_subtree root =
     Fs_memo.Source_file_copy_cache.remove_subtree root;
     let t = Workspace_cache.rule_cache () in
     Workspace_cache.mark_dirty ();
-    Path.Build.Table.filteri_inplace (indexed t) ~f:(fun ~key:path ~data:_ ->
-      if Path.Build.is_descendant path ~of_:root
-      then (
-        (Lazy.force artifacts).forget path;
-        false)
-      else true);
+    if Path.Build.Table.length (indexed t) > 0 then pending_invalidations := true;
     t.generation <- t.generation + 1;
     Path.Build.Table.set t.invalidated_subtrees root t.generation
   ;;
+
+  (* Check all removed subtrees in one pass. Files produced again before
+     publication have a new generation, even if the bytes are identical. *)
+  let forget_invalidated () =
+    if !pending_invalidations
+    then (
+      pending_invalidations := false;
+      let t = Workspace_cache.rule_cache () in
+      Path.Build.Table.filteri_inplace (indexed t) ~f:(fun ~key:path ~data:generation ->
+        let valid = Workspace_cache.Rule_cache.is_generation_valid t path ~generation in
+        if not valid then (Lazy.force artifacts).forget path;
+        valid))
+  ;;
 end
 
+let flush_artifacts () =
+  Database.forget_invalidated ();
+  if Lazy.is_val artifacts then (Lazy.force artifacts).flush ()
+;;
+
+let () = At_exit.at_exit_ignore Workspace_cache.at_exit flush_artifacts
+
 let observe ~action targets =
-  let indexed = Database.indexed (Workspace_cache.rule_cache ()) in
+  let t = Workspace_cache.rule_cache () in
+  let indexed = Database.indexed t in
   let current = (Lazy.force artifacts).produced action targets in
   (* A cache hit can reuse another rule's byte-identical output without
      removing it first. Reconcile only the targets of this rule. *)
@@ -132,10 +149,12 @@ let observe ~action targets =
       let file = Path.Build.append_local targets.root rel in
       if not (Path.Build.Set.mem current file) then Database.forget indexed file);
   Path.Build.Set.iter current ~f:(fun file ->
-    if not (Path.Build.Table.mem indexed file)
-    then (
+    match Path.Build.Table.find indexed file with
+    | Some generation when generation = t.generation -> ()
+    | Some _ -> Path.Build.Table.set indexed file t.generation
+    | None ->
       Workspace_cache.mark_dirty ();
-      Path.Build.Table.set indexed file ()))
+      Path.Build.Table.set indexed file t.generation)
 ;;
 
 let store ~targets ~head_target ~rule_digest ~dynamic_deps_stages ~targets_digest =

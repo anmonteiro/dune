@@ -89,8 +89,8 @@ module Rule_cache : sig
   type t =
     { rules : Entry.t Path.Build.Table.t
     ; digests : digest Path.Build.Table.t
-    ; mutable indexed : unit Path.Build.Table.t option
-      (** Keys of the auxiliary artifact index, or [None] before recovery. *)
+    ; mutable indexed : int Path.Build.Table.t option
+      (** Generations of indexed files, or [None] before recovery. *)
     ; invalidated_subtrees : int Path.Build.Table.t
       (* A digest is only valid if its generation is greater or equal to the
          generation of all of its parents. *)
