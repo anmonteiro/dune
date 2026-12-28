@@ -37,11 +37,11 @@
     "ocaml-trunk": {
       "flake": false,
       "locked": {
-        "lastModified": 1797251213,
-        "narHash": "sha256-Y5oryaDeSe+Lc2TbOuPss34wG52WeXZFuyS6nKeJgms=",
+        "lastModified": 1798461678,
+        "narHash": "sha256-XxMiQYf5tx3ZbBrQ6oA5PD67I/FFyb+XS11hVlsW3m8=",
         "owner": "ocaml",
         "repo": "ocaml",
-        "rev": "fbae40196138b3053642c5bec2679ea2c54acaff",
+        "rev": "a90e4f531651f6e6c4b99003d410f522054f49a7",
         "type": "github"
       },
       "original": {
