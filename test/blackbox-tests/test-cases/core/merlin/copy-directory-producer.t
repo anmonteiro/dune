@@ -36,12 +36,14 @@ A replacement without a copy# should invalidate the mapping.
 A recursive copy replaces the child of a directory target in the same
 action. The old source no longer maps to foo.ml.
 
+  $ export DUNE_SANDBOX=copy
   $ mkdir seed overlay
   $ touch seed/keep
   $ cp second.txt overlay/input.txt
   $ cat > dune <<EOF
   > (library (name foo))
-  > (rule (targets (dir gen)) (deps first.txt seed/keep (glob_files overlay/*))
+  > (rule (targets (dir gen))
+  >  (deps first.txt seed/keep overlay/%{env:OVERLAY_CHILD=input.txt})
   >  (action
   >   (no-infer
   >    (progn
@@ -68,7 +70,19 @@ mapping survives even though the plain copy replaced the child.
 An overlay that leaves the child alone should keep the mapping.
 
   $ mv overlay/input.txt overlay/other
+  $ export OVERLAY_CHILD=other
   $ dune build foo.ml
   $ diff overlay/other _build/default/gen/input.txt
+  $ query_ocaml_merlin_pp first.txt | grep -E 'ERROR|UNIT_NAME'
+   (UNIT_NAME foo)
+
+Building the old child separately does not put it in the sandbox.
+A cache hit for foo.ml must keep the same mapping.
+
+  $ cp overlay/other overlay/input.txt
+  $ dune build overlay/input.txt
+  $ DUNE_TRACE=action dune build foo.ml
+  $ trace_jq '.[] | select(.args.name == "copy-line-directive") | .args.name'
+  $ test -f _build/default/overlay/input.txt
   $ query_ocaml_merlin_pp first.txt | grep -E 'ERROR|UNIT_NAME'
    (UNIT_NAME foo)
