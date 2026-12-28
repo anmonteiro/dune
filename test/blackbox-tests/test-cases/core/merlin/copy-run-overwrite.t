@@ -42,6 +42,51 @@ of the file that consumed it.
   $ query_ocaml_merlin_pp tmp | grep -E 'UNIT_NAME|ERROR'
   ((ERROR "No config found for file tmp. Try calling 'dune build'."))
 
+When the command replaces tmp before the read, foo.ml comes from the
+new tmp. The lookup currently loses that direct link too.
+
+  $ cat > dune <<EOF
+  > (library (name foo))
+  > (rule
+  >  (action
+  >   (progn
+  >    (copy# input.txt tmp)
+  >    (run cp %{dep:other.txt} tmp)
+  >    (copy# tmp foo.ml))))
+  > EOF
+  $ lookup () { query_ocaml_merlin_pp "$1" | grep -E 'UNIT_NAME|ERROR'; }
+  $ dune build foo.ml
+  $ cat _build/default/foo.ml
+  # 1 "tmp"
+  let value = 2
+  $ lookup input.txt
+  ((ERROR "No config found for file input.txt. Try calling 'dune build'."))
+  $ lookup tmp
+  ((ERROR "No config found for file tmp. Try calling 'dune build'."))
+
+The redirect only opens tmp at the first write, after the copy to foo.ml.
+Merlin currently follows the replacement instead of the original.
+
+  $ cat > dune <<EOF
+  > (library (name foo))
+  > (rule (targets tmp foo.ml) (deps input.txt other.txt)
+  >  (action
+  >   (no-infer
+  >    (progn
+  >     (copy# input.txt tmp)
+  >     (with-stdout-to tmp (progn (copy# tmp foo.ml) (cat other.txt)))))))
+  > EOF
+  $ dune build foo.ml
+  $ cat _build/default/foo.ml _build/default/tmp
+  # 1 "tmp"
+  # 1 "input.txt"
+  let value = 1
+  let value = 2
+  $ lookup input.txt
+  ((ERROR "No config found for file input.txt. Try calling 'dune build'."))
+  $ lookup tmp
+   (UNIT_NAME foo)
+
 A command that leaves the copy intact should not drop the mapping.
 
   $ cat > dune <<EOF

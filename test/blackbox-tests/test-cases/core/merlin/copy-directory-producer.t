@@ -32,3 +32,26 @@ A replacement without a copy# should invalidate the mapping.
   $ lookup "run cp second.txt"
   let value = 43
   ((ERROR "No config found for file first.txt. Try calling 'dune build'."))
+
+A recursive copy replaces the child of a directory target in the same
+action. Merlin still associates the old source with foo.ml.
+
+  $ mkdir seed overlay
+  $ touch seed/keep
+  $ cp second.txt overlay/input.txt
+  $ cat > dune <<EOF
+  > (library (name foo))
+  > (rule (targets (dir gen)) (deps first.txt seed/keep overlay/input.txt)
+  >  (action
+  >   (no-infer
+  >    (progn
+  >     (copy seed gen)
+  >     (copy# first.txt gen/input.txt)
+  >     (copy overlay gen)))))
+  > (rule (action (copy# gen/input.txt foo.ml)))
+  > EOF
+  $ dune build foo.ml
+  $ cat _build/default/gen/input.txt
+  let value = 43
+  $ query_ocaml_merlin_pp first.txt | grep -E 'ERROR|UNIT_NAME'
+   (UNIT_NAME foo)
