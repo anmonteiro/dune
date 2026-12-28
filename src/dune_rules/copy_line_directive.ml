@@ -1,11 +1,41 @@
 open Import
 
-module DB = struct
-  (* Needed to tell resolve the configuration of sources merlin gives us.
+let line_directive src =
+  let fn = Path.drop_optional_build_context_maybe_sandboxed src |> Path.to_string in
+  let directive = if Foreign_language.has_foreign_extension ~fn then "line" else "" in
+  sprintf "#%s 1 %S\n" directive fn
+;;
 
-     This is all ugly and doesn't work well for watch mode, but it's better
-     than the old hack. It's temporary until we have something RPC based.
-  *)
+module Spec = struct
+  type ('path, 'target) t =
+    { src : 'path
+    ; dst : 'target
+    ; merlin : bool
+    }
+
+  let name = "copy-line-directive"
+  let version = 4
+  let runs_process = false
+  let can_run_in_action_runner = false
+  let bimap { src; dst; merlin } f g = { src = f src; dst = g dst; merlin }
+  let is_useful_to_memoize = true
+
+  let encode { src; dst; merlin } path target : Sexp.t =
+    List [ path src; target dst; Atom (Bool.to_string merlin) ]
+  ;;
+
+  let action { src; dst; merlin = _ } ~ectx:_ ~eenv:_ =
+    Io.with_file_in_exn src ~f:(fun ic ->
+      Io.with_file_out (Path.build dst) ~f:(fun oc ->
+        output_string oc (line_directive src);
+        Io.copy_channels ic oc));
+    Fiber.return ()
+  ;;
+end
+
+module A = Action_ext.Make (Spec)
+
+module DB = struct
   module Persistent = Dune_util.Persistent.Make (struct
       type nonrec t = Path.Build.t Path.Build.Table.t
 
@@ -15,13 +45,23 @@ module DB = struct
       let repr = Repr.abstract (Path.Build.Table.to_dyn Path.Build.to_dyn)
     end)
 
-  let needs_dumping = ref false
   let file = Path.relative Path.build_dir ".copy-db"
 
-  (* Only the build process keeps the table between actions. *)
+  let load () =
+    try Persistent.load file with
+    | (Sys_error _ | Unix.Unix_error _ | End_of_file) as exn ->
+      Log.warn
+        "Failed to read Merlin copy database"
+        [ "error", Dyn.string (Printexc.to_string exn) ];
+      None
+  ;;
+
+  let needs_dumping = ref false
+
+  (* Only the build process keeps the table between rules. *)
   let t =
     lazy
-      (match Persistent.load file with
+      (match load () with
        | None -> Path.Build.Table.create 128
        | Some t -> t)
   ;;
@@ -29,14 +69,18 @@ module DB = struct
   let dump () =
     if !needs_dumping && Path.build_dir_exists ()
     then (
-      needs_dumping := false;
-      Persistent.dump file (Lazy.force t))
+      try
+        Persistent.dump file (Lazy.force t);
+        needs_dumping := false
+      with
+      | (Sys_error _ | Unix.Unix_error _) as exn ->
+        Log.warn
+          "Failed to write Merlin copy database"
+          [ "error", Dyn.string (Printexc.to_string exn) ])
   ;;
 
-  let () = At_exit.at_exit_ignore Dune_trace.at_exit dump
-
   let load_destinations () =
-    match Persistent.load file with
+    match load () with
     | None -> Path.Build.Map.empty
     | Some table ->
       Path.Build.Table.foldi table ~init:Path.Build.Map.empty ~f:(fun dst src acc ->
@@ -44,139 +88,146 @@ module DB = struct
       |> Path.Build.Map.map ~f:(List.sort ~compare:Path.Build.compare)
   ;;
 
-  let update readers ~src ~dst =
-    let t = Lazy.force t in
-    let link ~src ~dst =
+  let set ~dst ~src =
+    let table = Lazy.force t in
+    if not (Option.equal Path.Build.equal src (Path.Build.Table.find table dst))
+    then (
       needs_dumping := true;
-      Path.Build.Table.set t dst src;
-      if Path.Build.Table.mem t src then Table.Multi.cons readers src dst
+      match src with
+      | None -> Path.Build.Table.remove table dst
+      | Some src -> Path.Build.Table.set table dst src)
+  ;;
+
+  (* Capture the version of each intermediate at the time of the read.
+     Only the last write to a produced file can escape the action. *)
+  type write =
+    { copy : (Path.Build.t * write option) option
+    ; mutable visible : bool
+    }
+
+  let writes action =
+    let has_copy = ref false in
+    let check_output = ref false in
+    let rec collect acc (action : Action.t) =
+      let write dst copy = Path.Build.Map.set acc dst { copy; visible = false } in
+      match action with
+      | Extension _ ->
+        (match A.of_action action with
+         | Some { src = In_build_dir src; dst; merlin = true } ->
+           has_copy := true;
+           write dst (Some (src, Path.Build.Map.find acc src))
+         | Some { dst; _ } -> write dst None
+         | None ->
+           check_output := true;
+           acc)
+      | Copy (_, dst)
+      | Symlink (_, dst)
+      | Hardlink (_, dst)
+      | Write_file (dst, _, _)
+      | Rename (_, dst) -> write dst None
+      | Redirect_out (_, dst, _, action) ->
+        check_output := true;
+        collect (write dst None) action
+      | Redirect_out_atomic (dst, action) ->
+        Path.Build.Map.set (collect acc action) dst { copy = None; visible = false }
+      | Chdir (_, action)
+      | Setenv (_, _, action)
+      | Setenv_path (_, _, action)
+      | With_accepted_exit_codes (_, action)
+      | Redirect_in (_, _, action)
+      | Ignore (_, action) -> collect acc action
+      | Progn actions -> List.fold_left actions ~init:acc ~f:collect
+      | Pipe (_, actions) | Concurrent actions ->
+        check_output := true;
+        List.fold_left actions ~init:acc ~f:collect
+      | Run _ | System _ | Bash _ | If_file_exists _ ->
+        check_output := true;
+        acc
+      | Echo _ | Cat _ | Remove_tree _ | Mkdir _ | Diff _ -> acc
     in
-    (* Preserve the old source of [dst] for earlier copies, unless they
-       have since been overwritten themselves. *)
-    (match Table.find readers dst with
-     | None -> ()
-     | Some copies ->
-       Table.remove readers dst;
-       let previous = Path.Build.Table.find_exn t dst in
-       List.iter copies ~f:(fun copy ->
-         match Path.Build.Table.find t copy with
-         | Some path when Path.Build.equal path dst -> link ~src:previous ~dst:copy
-         | None | Some _ -> ()));
-    match src with
-    | None ->
-      if Path.Build.Table.mem t dst
-      then (
-        needs_dumping := true;
-        Path.Build.Table.remove t dst)
-    | Some src ->
-      let _, src = Path.Build.split_sandbox_root src in
-      link ~src ~dst
+    let writes = collect Path.Build.Map.empty action in
+    (if !has_copy then writes else Path.Build.Map.empty), !check_output
   ;;
 
-  let is_target { Targets.Validated.root; files; dirs } path =
-    (Path.Build.equal (Path.Build.parent_exn path) root
-     && Filename.Set.mem files (Path.Build.basename path))
-    || Filename.Set.exists dirs ~f:(fun dir ->
-      Path.Build.is_descendant path ~of_:(Path.Build.relative_fname root dir))
+  (* A command or a redirected channel can overwrite a copy. Check the
+     whole chain of directives in the final output, including those of
+     intermediates no longer present in the sandbox. *)
+  let has_directives dst write =
+    let rec loop ic { copy; _ } =
+      match copy with
+      | None -> true
+      | Some (src, previous) ->
+        let expected = line_directive (Path.build src) in
+        if not (String.equal expected (really_input_string ic (String.length expected)))
+        then false
+        else (
+          match previous with
+          | None -> true
+          | Some w -> loop ic w)
+    in
+    try Io.with_file_in_exn (Path.build dst) ~f:(fun ic -> loop ic write) with
+    | End_of_file | Sys_error _ | Unix.Unix_error _ -> false
   ;;
 
-  (* Watch builds can reuse sandbox paths or rebuild a source without
-     rebuilding its readers. *)
-  let build_copies =
-    let current = ref None in
-    fun () ->
-      let run = Option.map (Process.Build.get ()) ~f:Process.Build.run_id in
-      match !current with
-      | Some (id, t) when Option.equal Dune_engine.Run_id.equal id run -> t
-      | _ ->
-        let t = Path.Build.Table.create 16, Table.create (module Path.Build) 16 in
-        current := Some (run, t);
-        t
-  ;;
-
-  let record { Action.metadata; _ } ~src ~dst =
-    let temps, readers = build_copies () in
-    match Path.Build.split_sandbox_root dst, metadata.purpose with
-    | (Some _, path), Build_job (Some targets) ->
-      let src =
-        Option.map src ~f:(fun src ->
-          Path.Build.Table.find temps src |> Option.value ~default:src)
-      in
-      if is_target targets path
-      then update readers ~src ~dst:path
+  let compound targets action =
+    let writes, check_output = writes action in
+    Path.Build.Map.iteri writes ~f:(fun dst w ->
+      w.visible
+      <- Targets.Produced.mem targets dst
+         && ((not check_output) || Option.is_none w.copy || has_directives dst w));
+    (* Keep an edge to a surviving declared target. Otherwise chase
+       the version that was read, not a subsequent write to that path. *)
+    let rec source { copy; _ } =
+      match copy with
+      | None -> None
+      | Some (src, None) -> if Path.Build.Map.mem writes src then None else Some src
+      | Some (src, Some previous) ->
+        if previous.visible then Some src else source previous
+    in
+    Path.Build.Map.foldi writes ~init:Path.Build.Set.empty ~f:(fun dst w acc ->
+      if not w.visible
+      then acc
       else (
-        match src with
-        | None -> Path.Build.Table.remove temps dst
-        | Some src -> Path.Build.Table.set temps dst src)
-    | (_, dst), _ -> update readers ~src ~dst
+        match source w with
+        | None -> acc
+        | Some src ->
+          set ~dst ~src:(Some src);
+          Path.Build.Set.add acc dst))
   ;;
+
+  let rec produced (action : Action.t) targets =
+    match action with
+    | Chdir (_, action)
+    | Setenv (_, _, action)
+    | Setenv_path (_, _, action)
+    | With_accepted_exit_codes (_, action)
+    | Redirect_in (_, _, action)
+    | Ignore (_, action) -> produced action targets
+    | Extension _ ->
+      (match A.of_action action with
+       | Some { src = In_build_dir src; dst; merlin = true }
+         when Targets.Produced.mem targets dst ->
+         set ~dst ~src:(Some src);
+         Path.Build.Set.singleton dst
+       | _ -> Path.Build.Set.empty)
+    | Progn _ | Pipe _ | Concurrent _ | Redirect_out _ | Redirect_out_atomic _ ->
+      compound targets action
+    | _ -> Path.Build.Set.empty
+  ;;
+
+  let artifacts : Dune_engine.Build_config.artifact_index =
+    { initial = (fun () -> Path.Build.Table.keys (Lazy.force t))
+    ; produced
+    ; forget = (fun dst -> set ~dst ~src:None)
+    ; flush = dump
+    }
+  ;;
+
+  let () = At_exit.at_exit_ignore Dune_trace.at_exit dump
 end
-
-let line_directive ~filename:fn ~line_number =
-  let directive = if Foreign_language.has_foreign_extension ~fn then "line" else "" in
-  sprintf "#%s %d %S\n" directive line_number fn
-;;
-
-module Spec = struct
-  type merlin =
-    | Yes
-    | No
-
-  let bool_of_merlin = function
-    | Yes -> true
-    | No -> false
-  ;;
-
-  type ('path, 'target) t = 'path * 'target * merlin
-
-  let name = "copy-line-directive"
-  let version = 4
-  let runs_process = false
-  let can_run_in_action_runner = false
-  let bimap (src, dst, merlin) f g = f src, g dst, merlin
-  let is_useful_to_memoize = true
-
-  let encode (src, dst, merlin) path target : Sexp.t =
-    List [ path src; target dst; Atom (Bool.to_string (bool_of_merlin merlin)) ]
-  ;;
-
-  let action (src, dst, merlin) ~ectx ~eenv:_ =
-    Io.with_file_in_exn src ~f:(fun ic ->
-      Path.build dst
-      |> Io.with_file_out ~f:(fun oc ->
-        let fn = Path.drop_optional_build_context_maybe_sandboxed src in
-        output_string oc (line_directive ~filename:(Path.to_string fn) ~line_number:1);
-        Io.copy_channels ic oc));
-    (match merlin, src with
-     | Yes, In_build_dir src -> DB.record ectx ~src:(Some src) ~dst
-     | No, _ | Yes, (External _ | In_source_tree _) -> ());
-    Fiber.return ()
-  ;;
-end
-
-module A = Action_ext.Make (Spec)
-
-module Forget = Action_ext.Make (struct
-    type ('path, 'target) t = 'target
-
-    let name = "forget-copy-line-directive"
-    let version = 1
-    let runs_process = false
-    let can_run_in_action_runner = false
-    let is_useful_to_memoize = false
-    let bimap dst _ target = target dst
-    let encode dst _ target = target dst
-
-    let action dst ~ectx ~eenv:_ =
-      DB.record ectx ~src:None ~dst;
-      Fiber.return ()
-    ;;
-  end)
-
-let forget = Forget.action
 
 let action (context : Context.t) ~src ~dst =
-  A.action (src, dst, if Context.merlin context then Spec.Yes else No) |> Action.Full.make
+  A.action { src; dst; merlin = Context.merlin context } |> Action.Full.make
 ;;
 
 let builder context ~src ~dst =

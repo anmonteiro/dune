@@ -1,5 +1,5 @@
 Split a rule without changing the contents of foo.ml, then restore the
-original rule. The workspace cache reuses both outputs, but Merlin loses
+original rule. The workspace cache reuses both outputs, and Merlin restores
 the mapping from input.txt to foo.ml.
 
   $ make_dune_project 3.25
@@ -37,13 +37,13 @@ after requesting an unrelated target.
   $ DUNE_TRACE=action dune build foo.ml
   $ trace_jq '.[] | select(.args.name == "copy-line-directive") | .args.name'
   $ lookup
-  ((ERROR "No config found for file input.txt. Try calling 'dune build'."))
+   (UNIT_NAME foo)
   $ dune build marker
   $ lookup
-  ((ERROR "No config found for file input.txt. Try calling 'dune build'."))
+   (UNIT_NAME foo)
   $ dune build foo.ml
   $ lookup
-  ((ERROR "No config found for file input.txt. Try calling 'dune build'."))
+   (UNIT_NAME foo)
 
 Switch back to the plain copy, whose output is still byte-for-byte identical.
 
@@ -68,7 +68,7 @@ Removing a former sibling must not force a separate producer to run again.
   $ mv _original dune
   $ dune build foo.ml
   $ lookup
-  ((ERROR "No config found for file input.txt. Try calling 'dune build'."))
+   (UNIT_NAME foo)
   $ mv _standalone dune
   $ dune build foo.ml
   $ test ! -e _build/default/a

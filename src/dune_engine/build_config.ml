@@ -94,6 +94,13 @@ module type Source_tree = sig
   val find_dir : Path.Source.t -> Dir.t option Memo.t
 end
 
+type artifact_index =
+  { initial : unit -> Path.Build.t list
+  ; produced : Action.t -> Digest.t Targets.Produced.t -> Path.Build.Set.t
+  ; forget : Path.Build.t -> unit
+  ; flush : unit -> unit
+  }
+
 type t =
   { contexts : Context_type.t Context_name.Map.t Memo.Lazy.t
   ; rule_generator :
@@ -108,6 +115,7 @@ type t =
   ; implicit_default_alias : Path.Build.t -> unit Action_builder.t option Memo.t
   ; execution_parameters : dir:Path.Build.t -> Execution_parameters.t Memo.t
   ; source_tree : (module Source_tree)
+  ; artifacts : artifact_index
   }
 
 let t : t Fdecl.t = Fdecl.create Dyn.opaque

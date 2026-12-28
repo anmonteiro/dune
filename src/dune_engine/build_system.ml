@@ -995,6 +995,9 @@ and execute_rule_action
           ~promote
           ~promote_source:config.promote_source
     in
+    (match rule_kind with
+     | Normal_rule -> Rule_cache.observe ~action:action_ast produced_targets
+     | Anonymous_action _ -> ());
     produced_targets)
   (* jeremidimino: We need to include the dependencies discovered while
      running the action here. Otherwise, package dependencies are broken in
@@ -1551,7 +1554,9 @@ let run_build_requests ?restart_started_at ~build_started_at ~build (request : R
     match request.completion, !Clflags.promote with
     | Do_not_complete_goals, _ -> Fiber.return ()
     | Complete_goals, Some Automatically when pending -> Fiber.return ()
-    | Complete_goals, _ -> Request.Goal.complete goal outcome
+    | Complete_goals, _ ->
+      Rule_cache.flush_artifacts ();
+      Request.Goal.complete goal outcome
   in
   let run_request goal =
     Memo.run_and_collect_errors (fun () ->

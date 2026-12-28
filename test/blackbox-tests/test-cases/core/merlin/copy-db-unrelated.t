@@ -27,8 +27,7 @@ even on a cache miss or when replacing a directory target.
   $ cat _build/default/gen/data
   updated
 
-A plain copy reads the database when it runs, but not on a cache hit.
+Neither building a plain copy nor reusing it needs the mapping.
 
   $ trace_copy_db other
-  load
   $ trace_copy_db other

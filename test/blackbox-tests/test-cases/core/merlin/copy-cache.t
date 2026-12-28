@@ -1,4 +1,4 @@
-Restoring a copy# target from the shared cache loses the Merlin mapping
+Restoring a copy# target from the shared cache keeps the Merlin mapping
 from the original source to the target.
 
   $ make_dune_project 3.16
@@ -25,9 +25,9 @@ Start with an empty build directory but keep the shared cache.
   $ query_ocaml_merlin_pp foo.ml | grep UNIT_NAME
    (UNIT_NAME foo)
   $ query_ocaml_merlin_pp input.txt | grep -E 'UNIT_NAME|ERROR'
-  ((ERROR "No config found for file input.txt. Try calling 'dune build'."))
+   (UNIT_NAME foo)
 
-A workspace cache hit does not restore a missing copy database either.
+A workspace cache hit also restores a missing copy database.
 Trace the action and database to distinguish a cache hit from a rebuild.
 
   $ export DUNE_CACHE=disabled
@@ -45,9 +45,11 @@ Trace the action and database to distinguish a cache hit from a rebuild.
    (UNIT_NAME foo)
   $ mv _build/.copy-db _copy-db
   $ build_and_trace
+  save
   $ lookup
-  ((ERROR "No config found for file input.txt. Try calling 'dune build'."))
+   (UNIT_NAME foo)
   $ build_and_trace
+  load
 
 The same applies when the action copies through a temporary file.
 
@@ -58,12 +60,14 @@ The same applies when the action copies through a temporary file.
   > EOF
   $ dune build foo.ml
   $ build_and_trace
+  load
   $ lookup
    (UNIT_NAME foo)
   $ mv _build/.copy-db _chained
   $ build_and_trace
+  save
   $ lookup
-  ((ERROR "No config found for file input.txt. Try calling 'dune build'."))
+   (UNIT_NAME foo)
 
 A command other than dune build can also produce the copy.
 

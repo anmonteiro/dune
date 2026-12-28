@@ -1,5 +1,4 @@
-The generated module is available during a watch build, but its original
-source has no Merlin configuration until the Dune process exits.
+A watch build should publish the current mapping before reporting success.
 
   $ make_dune_project 3.25
   $ export DUNE_CACHE=disabled
@@ -18,7 +17,7 @@ source has no Merlin configuration until the Dune process exits.
   $ lookup foo.ml
    (UNIT_NAME foo)
   $ lookup first.txt
-  ((ERROR "No config found for file first.txt. Try calling 'dune build'."))
+   (UNIT_NAME foo)
   $ printf second.txt > origin
   $ with_timeout dune rpc flush-file-watcher --wait
   $ build foo.ml
@@ -26,14 +25,13 @@ source has no Merlin configuration until the Dune process exits.
   $ lookup first.txt
   ((ERROR "No config found for file first.txt. Try calling 'dune build'."))
   $ lookup second.txt
-  ((ERROR "No config found for file second.txt. Try calling 'dune build'."))
+   (UNIT_NAME foo)
   $ stop_dune_quiet
   $ lookup second.txt
    (UNIT_NAME foo)
 
-A failed replacement leaves the old mapping visible. A subsequent
-successful write to the same target does not publish the failed copy
-until the server exits.
+A failed replacement drops the old mapping. A subsequent successful write
+does not publish the failed copy, even at shutdown.
 
   $ touch failed.txt
   $ cat > dune <<EOF
@@ -45,7 +43,7 @@ until the server exits.
   Failure
   [1]
   $ lookup second.txt
-   (UNIT_NAME foo)
+  ((ERROR "No config found for file second.txt. Try calling 'dune build'."))
   $ cat > dune <<EOF
   > (library (name foo))
   > (rule (action (write-file foo.ml "")))
@@ -57,11 +55,11 @@ until the server exits.
   ((ERROR "No config found for file failed.txt. Try calling 'dune build'."))
   $ stop_dune_quiet
   $ lookup failed.txt
-   (UNIT_NAME foo)
+  ((ERROR "No config found for file failed.txt. Try calling 'dune build'."))
 
 Two concurrent requests share a copy. The second request unblocks the
-input while the first is still waiting for slow. Neither client can see
-the mapping before the server exits.
+input while the first is still waiting for slow. The mapping is already
+visible when the second request finishes.
 
   $ export DUNE_CONFIG__LANDLOCK=disabled
   $ sync_dir=$(mktemp -d)
@@ -91,13 +89,13 @@ the mapping before the server exits.
   Success
   $ test ! -s "$sync_dir/first"
   $ lookup input.txt
-  ((ERROR "No config found for file input.txt. Try calling 'dune build'."))
+   (UNIT_NAME foo)
   $ touch "$sync_dir/release"
   $ wait "$first"
   $ cat "$sync_dir/first"
   Success
   $ lookup input.txt
-  ((ERROR "No config found for file input.txt. Try calling 'dune build'."))
+   (UNIT_NAME foo)
   $ stop_dune_quiet
   $ lookup input.txt
    (UNIT_NAME foo)

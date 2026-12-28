@@ -22,6 +22,12 @@ val lookup
   -> build_deps:(Dep.Set.t -> Dep.Facts.t Memo.t)
   -> Digest.t Targets.Produced.t option Fiber.t
 
+(** Record the outputs claimed by the artifact index after validation. *)
+val observe : action:Action.t -> Digest.t Targets.Produced.t -> unit
+
+(** Publish changes before returning a build result, if the index was used. *)
+val flush_artifacts : unit -> unit
+
 (** Add a new record to the rule database. *)
 val store
   :  targets:Digest.t Targets.Produced.t

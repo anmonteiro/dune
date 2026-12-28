@@ -1,4 +1,4 @@
-A cache hit for foo.ml does not restore its Merlin mapping when another
+A cache hit for foo.ml restores its Merlin mapping when another
 rule fails. Make the failing rule depend on foo.ml so the cache lookup
 must complete before the failure.
 
@@ -24,4 +24,4 @@ Remove just the mapping. The copy action is not executed again.
   $ query_ocaml_merlin_pp foo.ml | grep UNIT_NAME
    (UNIT_NAME foo)
   $ query_ocaml_merlin_pp input.txt | grep -E 'UNIT_NAME|ERROR'
-  ((ERROR "No config found for file input.txt. Try calling 'dune build'."))
+   (UNIT_NAME foo)
