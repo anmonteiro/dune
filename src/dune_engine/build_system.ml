@@ -1519,7 +1519,12 @@ module Request = struct
     let create build = { build; outcome = Fiber.Ivar.create () }
     let await t = Fiber.Ivar.read t.outcome
     let is_finished t = Option.is_some (Fiber.Ivar.peek t.outcome)
-    let complete t outcome = Fiber.Ivar.maybe_fill t.outcome outcome
+
+    let complete t outcome =
+      if not (is_finished t) then Rule_cache.flush_artifacts ();
+      Fiber.Ivar.maybe_fill t.outcome outcome
+    ;;
+
     let build t = t.build
   end
 
@@ -1554,9 +1559,7 @@ let run_build_requests ?restart_started_at ~build_started_at ~build (request : R
     match request.completion, !Clflags.promote with
     | Do_not_complete_goals, _ -> Fiber.return ()
     | Complete_goals, Some Automatically when pending -> Fiber.return ()
-    | Complete_goals, _ ->
-      Rule_cache.flush_artifacts ();
-      Request.Goal.complete goal outcome
+    | Complete_goals, _ -> Request.Goal.complete goal outcome
   in
   let run_request goal =
     Memo.run_and_collect_errors (fun () ->

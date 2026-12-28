@@ -49,7 +49,6 @@ Trace the action and database to distinguish a cache hit from a rebuild.
   $ lookup
    (UNIT_NAME foo)
   $ build_and_trace
-  load
 
 The same applies when the action copies through a temporary file.
 
@@ -60,7 +59,6 @@ The same applies when the action copies through a temporary file.
   > EOF
   $ dune build foo.ml
   $ build_and_trace
-  load
   $ lookup
    (UNIT_NAME foo)
   $ mv _build/.copy-db _chained

@@ -23,7 +23,7 @@ The next request retries the pending write without rebuilding foo.ml.
    (UNIT_NAME foo)
   $ stop_dune_quiet
 
-A repeated watch request does not restore a missing database.
+A repeated watch request restores a missing database.
 
   $ lookup () { query_ocaml_merlin_pp input.txt | grep -E 'UNIT_NAME|ERROR'; }
   $ start_dune
@@ -35,11 +35,11 @@ A repeated watch request does not restore a missing database.
   $ build foo.ml
   Success
   $ lookup
-  ((ERROR "No config found for file input.txt. Try calling 'dune build'."))
+   (UNIT_NAME foo)
   $ stop_dune_quiet
 
 The database is unreadable while another action replaces foo.ml. When
-the database becomes readable again, a cache hit leaves the stale entry.
+the database becomes readable again, a cache hit removes the stale entry.
 
   $ dune build foo.ml
   $ mv _build/.copy-db _saved
@@ -53,10 +53,9 @@ the database becomes readable again, a cache hit leaves the stale entry.
   $ mv _saved _build/.copy-db
   $ dune build foo.ml
   $ lookup
-   (UNIT_NAME foo)
+  ((ERROR "No config found for file input.txt. Try calling 'dune build'."))
 
-Even after a successful update, restoring an older snapshot can bring
-back the stale entry.
+Restoring an older snapshot should not bring back the stale entry.
 
   $ echo '(library (name foo)) (rule (action (copy# input.txt foo.ml)))' > dune
   $ dune build foo.ml
@@ -67,4 +66,4 @@ back the stale entry.
   $ mv _original _build/.copy-db
   $ dune build foo.ml
   $ lookup
-   (UNIT_NAME foo)
+  ((ERROR "No config found for file input.txt. Try calling 'dune build'."))

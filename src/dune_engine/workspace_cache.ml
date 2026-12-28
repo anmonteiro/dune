@@ -224,7 +224,7 @@ module Rule_cache = struct
   type t =
     { rules : Entry.t Path.Build.Table.t
     ; digests : digest Path.Build.Table.t
-    ; mutable indexed : int Path.Build.Table.t option
+    ; mutable origins : (Path.Build.t Path.Build.Table.t * (Time.t * int) option) option
     ; invalidated_subtrees : int Path.Build.Table.t
     ; mutable generation : int
     }
@@ -241,9 +241,12 @@ module Rule_cache = struct
           (Repr.abstract (Path.Build.Table.to_dyn (Repr.to_dyn digest_repr)))
           ~get:(fun t -> t.digests)
       ; Repr.mutable_field
-          "indexed"
-          (Repr.option (Repr.abstract (Path.Build.Table.to_dyn Dyn.int)))
-          ~get:(fun t -> t.indexed)
+          "origins"
+          (Repr.option
+             (Repr.pair
+                (Repr.abstract (Path.Build.Table.to_dyn Path.Build.to_dyn))
+                (Repr.option (Repr.pair Time.repr Repr.int))))
+          ~get:(fun t -> t.origins)
       ; Repr.field
           "invalidated_subtrees"
           (Repr.abstract (Path.Build.Table.to_dyn Dyn.int))
@@ -255,7 +258,7 @@ module Rule_cache = struct
   let create () =
     { rules = Path.Build.Table.create 128
     ; digests = Path.Build.Table.create 128
-    ; indexed = None
+    ; origins = None
     ; invalidated_subtrees = Path.Build.Table.create 16
     ; generation = 0
     }
@@ -326,7 +329,7 @@ module P = Persistent.Make (struct
     type nonrec t = t
 
     let name = "WORKSPACE-CACHE"
-    let version = 8
+    let version = 9
     let sharing = true
     let repr = repr
   end)

@@ -56,27 +56,22 @@ module DB = struct
       None
   ;;
 
-  let needs_dumping = ref false
-
-  (* Only the build process keeps the table between rules. *)
-  let t =
-    lazy
-      (match load () with
-       | None -> Path.Build.Table.create 128
-       | Some t -> t)
+  let stamp () =
+    match Stat.stat (Path.to_string file) with
+    | stat -> Some (stat.ctime, stat.ino)
+    | exception Unix.Unix_error _ -> None
   ;;
 
-  let dump () =
-    if !needs_dumping && Path.build_dir_exists ()
-    then (
-      try
-        Persistent.dump file (Lazy.force t);
-        needs_dumping := false
-      with
-      | (Sys_error _ | Unix.Unix_error _) as exn ->
-        Log.warn
-          "Failed to write Merlin copy database"
-          [ "error", Dyn.string (Printexc.to_string exn) ])
+  let save_snapshot origins =
+    try
+      Persistent.dump file origins;
+      stamp ()
+    with
+    | (Sys_error _ | Unix.Unix_error _) as exn ->
+      Log.warn
+        "Failed to write Merlin copy database"
+        [ "error", Dyn.string (Printexc.to_string exn) ];
+      None
   ;;
 
   let load_destinations () =
@@ -86,16 +81,6 @@ module DB = struct
       Path.Build.Table.foldi table ~init:Path.Build.Map.empty ~f:(fun dst src acc ->
         Path.Build.Map.add_multi acc src dst)
       |> Path.Build.Map.map ~f:(List.sort ~compare:Path.Build.compare)
-  ;;
-
-  let set ~dst ~src =
-    let table = Lazy.force t in
-    if not (Option.equal Path.Build.equal src (Path.Build.Table.find table dst))
-    then (
-      needs_dumping := true;
-      match src with
-      | None -> Path.Build.Table.remove table dst
-      | Some src -> Path.Build.Table.set table dst src)
   ;;
 
   (* Capture the version of each intermediate at the time of the read.
@@ -206,40 +191,98 @@ module DB = struct
         (try Io.with_file_in_exn (Path.build dst) ~f:(fun ic -> source (Some ic) w) with
          | End_of_file | Sys_error _ | Unix.Unix_error _ -> None)
     in
-    Path.Build.Map.foldi writes ~init:Path.Build.Set.empty ~f:(fun dst w acc ->
-      match resolve dst w with
-      | None -> acc
-      | Some src ->
-        set ~dst ~src:(Some src);
-        Path.Build.Set.add acc dst)
+    Path.Build.Map.filter_mapi writes ~f:resolve
   ;;
 
-  let rec produced (action : Action.t) targets =
+  let rec sources (action : Action.t) targets =
     match action with
     | Chdir (_, action)
     | Setenv (_, _, action)
     | Setenv_path (_, _, action)
     | With_accepted_exit_codes (_, action)
     | Redirect_in (_, _, action)
-    | Ignore (_, action) -> produced action targets
+    | Ignore (_, action) -> sources action targets
     | Extension _ ->
       (match A.of_action action with
        | Some { src = In_build_dir src; dst; merlin = true }
-         when Targets.Produced.mem targets dst ->
-         set ~dst ~src:(Some src);
-         Path.Build.Set.singleton dst
-       | _ -> Path.Build.Set.empty)
+         when Targets.Produced.mem targets dst -> Path.Build.Map.singleton dst src
+       | _ -> Path.Build.Map.empty)
     | Progn _ | Pipe _ | Concurrent _ | Redirect_out _ | Redirect_out_atomic _ ->
       compound targets action
-    | _ -> Path.Build.Set.empty
+    | _ -> Path.Build.Map.empty
   ;;
 
-  let artifacts : Dune_engine.Build_config.artifact_index =
-    { initial = (fun () -> Path.Build.Table.keys (Lazy.force t))
-    ; produced
-    ; forget = (fun dst -> set ~dst ~src:None)
-    ; flush = dump
-    }
+  let observe_outputs ~generation cached : Build_config.output_observer =
+    (* The editor reads a snapshot. Never import it over a populated workspace
+       cache, even if it was replaced while Dune was running. *)
+    let origins, snapshot =
+      match cached with
+      | Some state -> state
+      | None ->
+        let table =
+          match load () with
+          | None -> Path.Build.Table.create 16
+          | Some table -> table
+        in
+        table, None
+    in
+    let published = ref snapshot in
+    let dirty = ref (Option.is_none cached) in
+    let last_generation = ref generation in
+    let refreshed = Path.Build.Table.create 16 in
+    let remove dst =
+      if Path.Build.Table.mem origins dst
+      then (
+        dirty := true;
+        Path.Build.Table.remove origins dst)
+    in
+    let produced ~generation action targets =
+      let current = sources action targets in
+      (* A cache hit can reuse another rule's byte-identical output. *)
+      if Path.Build.Table.length origins > 0
+      then
+        Targets.Produced.iter_files targets ~f:(fun rel _ ->
+          let dst = Path.Build.append_local targets.root rel in
+          if not (Path.Build.Map.mem current dst) then remove dst);
+      Path.Build.Map.iteri current ~f:(fun dst src ->
+        if generation <> !last_generation
+        then Path.Build.Table.set refreshed dst generation;
+        match Path.Build.Table.find origins dst with
+        | Some old when Path.Build.equal old src -> ()
+        | _ ->
+          dirty := true;
+          Path.Build.Table.set origins dst src)
+    in
+    let publish ~generation ~valid =
+      (* Batch directory removals. A path recreated since the last publication
+         must be checked against the generation when it was rebuilt. *)
+      if generation <> !last_generation
+      then (
+        Path.Build.Table.filteri_inplace origins ~f:(fun ~key:path ~data:_ ->
+          let generation =
+            Option.value (Path.Build.Table.find refreshed path) ~default:!last_generation
+          in
+          let keep = valid path ~generation in
+          if not keep then dirty := true;
+          keep);
+        Path.Build.Table.clear refreshed;
+        last_generation := generation);
+      let record stamp =
+        if (not !dirty) && Option.is_none stamp && Option.is_none !published
+        then None
+        else (
+          published := stamp;
+          dirty := false;
+          Some (origins, stamp))
+      in
+      match !published, stamp () with
+      | _, None when Path.Build.Table.length origins = 0 -> record None
+      | Some (time, ino), Some (now, current)
+        when (not !dirty) && Time.compare time now = Eq && ino = current -> None
+      (* A failed write leaves no stamp, so the next request retries. *)
+      | _ -> record (save_snapshot origins)
+    in
+    { remove; produced; publish }
   ;;
 end
 

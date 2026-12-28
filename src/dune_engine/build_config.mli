@@ -79,14 +79,20 @@ module type Source_tree = sig
   val find_dir : Path.Source.t -> Dir.t option Memo.t
 end
 
-(** An auxiliary index of built files. [initial] recovers its keys after the
-    workspace cache is lost. [produced] returns the indexed outputs of a
-    successful rule, including cache hits. *)
-type artifact_index =
-  { initial : unit -> Path.Build.t list
-  ; produced : Action.t -> Digest.t Targets.Produced.t -> Path.Build.Set.t
-  ; forget : Path.Build.t -> unit
-  ; flush : unit -> unit
+(** The source of each indexed target and the identity (ctime and inode)
+    of the last snapshot published for external readers. *)
+type origin_index = Path.Build.t Path.Build.Table.t * (Time.t * int) option
+
+(** [produced] runs after validation, including on cache hits. [publish]
+    checks directory invalidations with [valid] and returns [None] when the
+    workspace cache needs no update. *)
+type output_observer =
+  { remove : Path.Build.t -> unit
+  ; produced : generation:int -> Action.t -> Digest.t Targets.Produced.t -> unit
+  ; publish :
+      generation:int
+      -> valid:(Path.Build.t -> generation:int -> bool)
+      -> origin_index option
   }
 
 type t =
@@ -106,7 +112,7 @@ type t =
   ; implicit_default_alias : Path.Build.t -> unit Action_builder.t option Memo.t
   ; execution_parameters : dir:Path.Build.t -> Execution_parameters.t Memo.t
   ; source_tree : (module Source_tree)
-  ; artifacts : artifact_index
+  ; observe_outputs : generation:int -> origin_index option -> output_observer
   }
 
 (** Initialise the build system. This must be called before running the build

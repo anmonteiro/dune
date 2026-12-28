@@ -99,7 +99,7 @@ let init ~sandbox_actions ~sandboxing_preference () : unit =
     ; implicit_default_alias
     ; execution_parameters = execution_parameters ~sandbox_actions
     ; source_tree = (module Source_tree)
-    ; artifacts = Copy_line_directive.DB.artifacts
+    ; observe_outputs = Copy_line_directive.DB.observe_outputs
     }
 ;;
 

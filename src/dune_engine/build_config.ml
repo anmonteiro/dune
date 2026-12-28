@@ -94,11 +94,15 @@ module type Source_tree = sig
   val find_dir : Path.Source.t -> Dir.t option Memo.t
 end
 
-type artifact_index =
-  { initial : unit -> Path.Build.t list
-  ; produced : Action.t -> Digest.t Targets.Produced.t -> Path.Build.Set.t
-  ; forget : Path.Build.t -> unit
-  ; flush : unit -> unit
+type origin_index = Path.Build.t Path.Build.Table.t * (Time.t * int) option
+
+type output_observer =
+  { remove : Path.Build.t -> unit
+  ; produced : generation:int -> Action.t -> Digest.t Targets.Produced.t -> unit
+  ; publish :
+      generation:int
+      -> valid:(Path.Build.t -> generation:int -> bool)
+      -> origin_index option
   }
 
 type t =
@@ -115,7 +119,7 @@ type t =
   ; implicit_default_alias : Path.Build.t -> unit Action_builder.t option Memo.t
   ; execution_parameters : dir:Path.Build.t -> Execution_parameters.t Memo.t
   ; source_tree : (module Source_tree)
-  ; artifacts : artifact_index
+  ; observe_outputs : generation:int -> origin_index option -> output_observer
   }
 
 let t : t Fdecl.t = Fdecl.create Dyn.opaque
