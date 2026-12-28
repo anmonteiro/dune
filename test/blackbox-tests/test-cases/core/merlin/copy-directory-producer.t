@@ -34,7 +34,7 @@ A replacement without a copy# should invalidate the mapping.
   ((ERROR "No config found for file first.txt. Try calling 'dune build'."))
 
 A recursive copy replaces the child of a directory target in the same
-action. Merlin still associates the old source with foo.ml.
+action. The old source no longer maps to foo.ml.
 
   $ mkdir seed overlay
   $ touch seed/keep
@@ -54,4 +54,4 @@ action. Merlin still associates the old source with foo.ml.
   $ cat _build/default/gen/input.txt
   let value = 43
   $ query_ocaml_merlin_pp first.txt | grep -E 'ERROR|UNIT_NAME'
-   (UNIT_NAME foo)
+  ((ERROR "No config found for file first.txt. Try calling 'dune build'."))

@@ -101,35 +101,39 @@ module DB = struct
   (* Capture the version of each intermediate at the time of the read.
      Only the last write to a produced file can escape the action. *)
   type write =
-    { copy : (Path.Build.t * write option) option
-    ; mutable visible : bool
-    }
+    | Other
+    | From of Path.Build.t * write option
 
   let writes action =
-    let has_copy = ref false in
     let check_output = ref false in
+    let other acc dst =
+      check_output := true;
+      Path.Build.Map.set acc dst Other
+    in
     let rec collect acc (action : Action.t) =
-      let write dst copy = Path.Build.Map.set acc dst { copy; visible = false } in
       match action with
       | Extension _ ->
         (match A.of_action action with
          | Some { src = In_build_dir src; dst; merlin = true } ->
-           has_copy := true;
-           write dst (Some (src, Path.Build.Map.find acc src))
-         | Some { dst; _ } -> write dst None
+           Path.Build.Map.set acc dst (From (src, Path.Build.Map.find acc src))
+         | Some { dst; _ } -> other acc dst
          | None ->
            check_output := true;
            acc)
+      (* A directory copy can also overwrite children of [dst]. *)
       | Copy (_, dst)
       | Symlink (_, dst)
       | Hardlink (_, dst)
       | Write_file (dst, _, _)
-      | Rename (_, dst) -> write dst None
+      | Rename (_, dst) -> other acc dst
       | Redirect_out (_, dst, _, action) ->
+        (* The channel opens lazily, possibly after a nested copy read [dst]. *)
         check_output := true;
-        collect (write dst None) action
-      | Redirect_out_atomic (dst, action) ->
-        Path.Build.Map.set (collect acc action) dst { copy = None; visible = false }
+        let acc =
+          if Path.Build.Map.mem acc dst then acc else Path.Build.Map.set acc dst Other
+        in
+        collect acc action
+      | Redirect_out_atomic (dst, action) -> other (collect acc action) dst
       | Chdir (_, action)
       | Setenv (_, _, action)
       | Setenv_path (_, _, action)
@@ -146,53 +150,68 @@ module DB = struct
       | Echo _ | Cat _ | Remove_tree _ | Mkdir _ | Diff _ -> acc
     in
     let writes = collect Path.Build.Map.empty action in
-    (if !has_copy then writes else Path.Build.Map.empty), !check_output
+    writes, !check_output
   ;;
 
-  (* A command or a redirected channel can overwrite a copy. Check the
-     whole chain of directives in the final output, including those of
-     intermediates no longer present in the sandbox. *)
-  let has_directives dst write =
-    let rec loop ic { copy; _ } =
-      match copy with
-      | None -> true
-      | Some (src, previous) ->
-        let expected = line_directive (Path.build src) in
-        if not (String.equal expected (really_input_string ic (String.length expected)))
-        then false
-        else (
-          match previous with
-          | None -> true
-          | Some w -> loop ic w)
+  (* Compare the bytes after the directive with the final intermediate.
+     On mismatch, resume at its old directive in the consumer instead. *)
+  let same_input src ic =
+    let pos = pos_in ic in
+    let same =
+      Io.with_file_in_exn (Path.build src) ~f:(fun input ->
+        let rec loop remaining =
+          remaining = 0
+          ||
+          let n = Int.min remaining 65536 in
+          String.equal (really_input_string ic n) (really_input_string input n)
+          && loop (remaining - n)
+        in
+        let len = in_channel_length input in
+        len = in_channel_length ic - pos && loop len)
     in
-    try Io.with_file_in_exn (Path.build dst) ~f:(fun ic -> loop ic write) with
-    | End_of_file | Sys_error _ | Unix.Unix_error _ -> false
+    if not same then seek_in ic pos;
+    same
   ;;
 
   let compound targets action =
     let writes, check_output = writes action in
-    Path.Build.Map.iteri writes ~f:(fun dst w ->
-      w.visible
-      <- Targets.Produced.mem targets dst
-         && ((not check_output) || Option.is_none w.copy || has_directives dst w));
-    (* Keep an edge to a surviving declared target. Otherwise chase
-       the version that was read, not a subsequent write to that path. *)
-    let rec source { copy; _ } =
-      match copy with
-      | None -> None
-      | Some (src, None) -> if Path.Build.Map.mem writes src then None else Some src
-      | Some (src, Some previous) ->
-        if previous.visible then Some src else source previous
+    (* Only link to an input of the rule or to the version of a produced
+       intermediate that was actually read. Temporaries must be followed. *)
+    let still_current src previous ic =
+      let last = Path.Build.Map.find writes src in
+      Option.equal phys_equal previous last
+      &&
+      if Targets.Produced.mem targets src
+      then Option.forall ic ~f:(same_input src)
+      else Option.is_none last
+    in
+    let rec source ic = function
+      | Other -> None
+      | From (src, previous) ->
+        let matches ic =
+          let expected = line_directive (Path.build src) in
+          String.equal expected (really_input_string ic (String.length expected))
+        in
+        if not (Option.forall ic ~f:matches)
+        then None
+        else if still_current src previous ic
+        then Some src
+        else Option.bind previous ~f:(source ic)
+    in
+    let resolve dst = function
+      | Other -> None
+      | From _ when not (Targets.Produced.mem targets dst) -> None
+      | From _ as w when not check_output -> source None w
+      | From _ as w ->
+        (try Io.with_file_in_exn (Path.build dst) ~f:(fun ic -> source (Some ic) w) with
+         | End_of_file | Sys_error _ | Unix.Unix_error _ -> None)
     in
     Path.Build.Map.foldi writes ~init:Path.Build.Set.empty ~f:(fun dst w acc ->
-      if not w.visible
-      then acc
-      else (
-        match source w with
-        | None -> acc
-        | Some src ->
-          set ~dst ~src:(Some src);
-          Path.Build.Set.add acc dst))
+      match resolve dst w with
+      | None -> acc
+      | Some src ->
+        set ~dst ~src:(Some src);
+        Path.Build.Set.add acc dst)
   ;;
 
   let rec produced (action : Action.t) targets =

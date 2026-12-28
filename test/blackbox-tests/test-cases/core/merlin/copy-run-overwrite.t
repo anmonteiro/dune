@@ -43,7 +43,7 @@ of the file that consumed it.
   ((ERROR "No config found for file tmp. Try calling 'dune build'."))
 
 When the command replaces tmp before the read, foo.ml comes from the
-new tmp. The lookup currently loses that direct link too.
+new tmp, not from input.txt.
 
   $ cat > dune <<EOF
   > (library (name foo))
@@ -62,10 +62,10 @@ new tmp. The lookup currently loses that direct link too.
   $ lookup input.txt
   ((ERROR "No config found for file input.txt. Try calling 'dune build'."))
   $ lookup tmp
-  ((ERROR "No config found for file tmp. Try calling 'dune build'."))
+   (UNIT_NAME foo)
 
 The redirect only opens tmp at the first write, after the copy to foo.ml.
-Merlin currently follows the replacement instead of the original.
+Merlin should follow the original input, not the replacement.
 
   $ cat > dune <<EOF
   > (library (name foo))
@@ -83,9 +83,9 @@ Merlin currently follows the replacement instead of the original.
   let value = 1
   let value = 2
   $ lookup input.txt
-  ((ERROR "No config found for file input.txt. Try calling 'dune build'."))
-  $ lookup tmp
    (UNIT_NAME foo)
+  $ lookup tmp
+  ((ERROR "No config found for file tmp. Try calling 'dune build'."))
 
 A command that leaves the copy intact should not drop the mapping.
 
