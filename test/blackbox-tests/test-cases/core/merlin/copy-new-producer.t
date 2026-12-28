@@ -16,6 +16,25 @@ action. Look up the old source after each change.
   $ lookup '(rule (action (write-file foo.ml "")))'
    (UNIT_NAME foo)
 
+Replacing the output after dropping the workspace cache, after removing a
+former sibling, or after deleting the file should also forget the old source.
+
+  $ replacement='(rule (action (write-file foo.ml "")))'
+  $ lookup "$copy"
+   (UNIT_NAME foo)
+  $ mv _build/.db _old-db
+  $ lookup "$replacement"
+   (UNIT_NAME foo)
+  $ lookup '(rule (action (progn (write-file a "") (copy# first.txt foo.ml))))'
+   (UNIT_NAME foo)
+  $ lookup "$replacement"
+   (UNIT_NAME foo)
+  $ lookup "$copy"
+   (UNIT_NAME foo)
+  $ mv _build/default/foo.ml _old-output
+  $ lookup "$replacement"
+   (UNIT_NAME foo)
+
 A generator outside user rules can also replace a copy.
 
   $ chain='(rule (action (copy# bar.ml foo.ml)))'
