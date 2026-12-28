@@ -212,28 +212,29 @@ module DB = struct
     | _ -> Path.Build.Map.empty
   ;;
 
+  type publication =
+    | Uninitialized
+    | Dirty
+    | Cached of (Time.t * int) option
+
   let observe_outputs ~generation cached : Build_config.output_observer =
     (* The editor reads a snapshot. Never import it over a populated workspace
        cache, even if it was replaced while Dune was running. *)
-    let origins, snapshot =
+    let origins, initial =
       match cached with
-      | Some state -> state
+      | Some (origins, stamp) -> origins, Cached stamp
       | None ->
-        let table =
-          match load () with
-          | None -> Path.Build.Table.create 16
-          | Some table -> table
-        in
-        table, None
+        (match load () with
+         | None -> Path.Build.Table.create 16, Uninitialized
+         | Some table -> table, Dirty)
     in
-    let published = ref snapshot in
-    let dirty = ref (Option.is_none cached) in
+    let state = ref initial in
     let last_generation = ref generation in
     let refreshed = Path.Build.Table.create 16 in
     let remove dst =
       if Path.Build.Table.mem origins dst
       then (
-        dirty := true;
+        state := Dirty;
         Path.Build.Table.remove origins dst)
     in
     let produced ~generation action targets =
@@ -250,7 +251,7 @@ module DB = struct
         match Path.Build.Table.find origins dst with
         | Some old when Path.Build.equal old src -> ()
         | _ ->
-          dirty := true;
+          state := Dirty;
           Path.Build.Table.set origins dst src)
     in
     let publish ~generation ~valid =
@@ -263,24 +264,27 @@ module DB = struct
             Option.value (Path.Build.Table.find refreshed path) ~default:!last_generation
           in
           let keep = valid path ~generation in
-          if not keep then dirty := true;
+          if not keep then state := Dirty;
           keep);
         Path.Build.Table.clear refreshed;
         last_generation := generation);
       let record stamp =
-        if (not !dirty) && Option.is_none stamp && Option.is_none !published
-        then None
-        else (
-          published := stamp;
-          dirty := false;
-          Some (origins, stamp))
+        match !state, stamp with
+        | Cached None, None -> None
+        | _ ->
+          state := Cached stamp;
+          Some (origins, stamp)
       in
-      match !published, stamp () with
-      | _, None when Path.Build.Table.length origins = 0 -> record None
-      | Some (time, ino), Some (now, current)
-        when (not !dirty) && Time.compare time now = Eq && ino = current -> None
-      (* A failed write leaves no stamp, so the next request retries. *)
-      | _ -> record (save_snapshot origins)
+      match !state with
+      (* An unrelated build cannot establish that a missing index was empty. *)
+      | Uninitialized -> None
+      | (Dirty | Cached _) as state ->
+        (match state, stamp () with
+         | _, None when Path.Build.Table.length origins = 0 -> record None
+         | Cached (Some (time, ino)), Some (now, current)
+           when Time.compare time now = Eq && ino = current -> None
+         (* A failed write leaves no stamp, so the next request retries. *)
+         | _ -> record (save_snapshot origins))
     in
     { remove; produced; publish }
   ;;

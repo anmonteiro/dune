@@ -39,7 +39,7 @@ A repeated watch request restores a missing database.
   $ stop_dune_quiet
 
 With no workspace cache and an unreadable snapshot, building an unrelated
-target records an empty index. It overwrites the snapshot when it returns.
+target should leave the snapshot alone when it returns.
 
   $ echo '(rule (action (write-file marker "")))' >> dune
   $ mv _build/.db _lost
@@ -50,7 +50,7 @@ target records an empty index. It overwrites the snapshot when it returns.
   $ mv _saved _build/.copy-db
   $ dune build marker
   $ lookup
-  ((ERROR "No config found for file input.txt. Try calling 'dune build'."))
+   (UNIT_NAME foo)
 
 The database is unreadable while another action replaces foo.ml. When
 the database becomes readable again, a cache hit removes the stale entry.
