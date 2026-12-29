@@ -676,24 +676,24 @@ module Processed = struct
   ;;
 
   let matching_configurations =
-    let rec loop ~file ~allow_ambiguous exact fallback = function
+    let rec loop ~file ~legacy exact fallback = function
       | [] -> List.rev (if List.is_empty exact then fallback else exact)
       | (is_default, configuration) :: rest ->
-        (match get_configuration configuration ~file ~allow_ambiguous with
-         | None -> loop ~file ~allow_ambiguous exact fallback rest
+        (match get_configuration configuration ~file ~allow_ambiguous:legacy with
+         | None -> loop ~file ~legacy exact fallback rest
          | Some (kind, module_config) ->
            let match_ = kind, is_default, configuration, module_config in
            (match kind with
-            | Source | Copy -> loop ~file ~allow_ambiguous (match_ :: exact) fallback rest
-            | Without_extension ->
-              loop ~file ~allow_ambiguous exact (match_ :: fallback) rest))
+            | Source when legacy -> [ match_ ]
+            | Source | Copy -> loop ~file ~legacy (match_ :: exact) fallback rest
+            | Without_extension -> loop ~file ~legacy exact (match_ :: fallback) rest))
     in
-    fun (default :: alternatives : t) ~file ~allow_ambiguous ->
+    fun (default :: alternatives : t) ~file ~legacy ->
       let configurations =
         (true, default)
         :: List.map alternatives ~f:(fun configuration -> false, configuration)
       in
-      loop ~file ~allow_ambiguous [] [] configurations
+      loop ~file ~legacy [] [] configurations
   ;;
 
   let configurations t ~file =
@@ -723,13 +723,13 @@ module Processed = struct
       ; directives = directives configuration module_config
       }
     in
-    matching_configurations t ~file ~allow_ambiguous:false
+    matching_configurations t ~file ~legacy:false
     |> List.filter_map ~f:to_file_configuration
     |> Nonempty_list.of_list
   ;;
 
   let get t ~file =
-    match matching_configurations t ~file ~allow_ambiguous:true with
+    match matching_configurations t ~file ~legacy:true with
     | (kind, _, configuration, module_config) :: _ ->
       Some (kind, directives configuration module_config)
     | [] -> None
