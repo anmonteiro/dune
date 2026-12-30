@@ -32,7 +32,8 @@ let build_c_command
     (* Expand the command args to strings, discarding file-level deps (header
        files, include directories). Flag values flow through Memo, so changes
        to dune files or compiler config still invalidate this rule. *)
-    Foreign_rules.c_compile_args ~sctx ~dir ~expander ~loc ~src ~include_flags
+    let project = Expander.project expander in
+    Foreign_rules.c_compile_args ~sctx ~project ~dir ~expander ~loc ~src ~include_flags
     |> Command.expand_no_targets ~dir:(Path.build dir)
     |> Action_builder.evaluate_and_collect_deps
     |> Action_builder.of_memo
